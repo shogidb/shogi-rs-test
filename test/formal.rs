@@ -274,13 +274,15 @@ fn major_piece_mobility_counts_destinations() {
     // of 4 centipawns per destination square; bishop value is 890.
     // Bishop on 5e: two diagonals have 4 squares, the two toward
     // file 1 stop before the kings on 1a and 1i with 3 each, and
-    // king squares are not destinations: 890 + 14*4
+    // king squares are not destinations: 890 + 14*4. The bishop
+    // also attacks 2b, a ring square of the White king on 1a,
+    // for 10 attack-cover centipawns against White
     let center = Position::from_sfen("8k/9/9/9/4B4/9/9/9/8K b - 1").unwrap();
-    assert_eq!(center.evaluate(), 946);
+    assert_eq!(center.evaluate(), 956);
     // Bishop on 9i reaches only one diagonal, 7 squares before the
-    // king on 1a: 890 + 7*4
+    // king on 1a, and attacks ring square 2b: 890 + 7*4 + 10
     let corner = Position::from_sfen("8k/9/9/9/9/9/9/9/B7K b - 1").unwrap();
-    assert_eq!(corner.evaluate(), 918);
+    assert_eq!(corner.evaluate(), 928);
     // Color-swapped mirror, White to move, evaluates identically
     let mirror = Position::from_sfen("8K/9/9/9/4b4/9/9/9/8k w - 1").unwrap();
     assert_eq!(mirror.evaluate(), center.evaluate());
@@ -288,12 +290,12 @@ fn major_piece_mobility_counts_destinations() {
     // (4 squares become 1): mobility 11 squares; White pawn value
     // 100 + advancement 18
     let blocked_by_enemy = Position::from_sfen("8k/9/9/3p5/4B4/9/9/9/8K b - 1").unwrap();
-    assert_eq!(blocked_by_enemy.evaluate(), 890 + 11 * 4 - 118);
+    assert_eq!(blocked_by_enemy.evaluate(), 890 + 11 * 4 - 118 + 10);
     // Own pawn on 6d is not a destination and stops that ray
     // (4 squares become 0): mobility 10 squares; Black pawn value
     // 100 + advancement 30
     let blocked_by_own = Position::from_sfen("8k/9/9/3P5/4B4/9/9/9/8K b - 1").unwrap();
-    assert_eq!(blocked_by_own.evaluate(), 890 + 10 * 4 + 130);
+    assert_eq!(blocked_by_own.evaluate(), 890 + 10 * 4 + 130 + 10);
 }
 
 #[test]
@@ -363,10 +365,11 @@ fn king_ring_defense_counts_adjacent_defenders() {
     let pawn = Position::from_sfen("8k/9/9/9/9/9/9/9/4KP3 b - 1").unwrap();
     assert_eq!(pawn.evaluate(), 100);
     // An enemy gold beside the king is no defender; it is a ring
-    // attacker at 20 centipawns (see the attack test below):
-    // White gold on 4i is worth 690 + advancement 16 to White
+    // attacker at 20 centipawns and attacks ring square 4h for
+    // 10 cover centipawns (see the tests below): White gold on
+    // 4i is worth 690 + advancement 16 to White
     let enemy = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kg3 b - 1").unwrap();
-    assert_eq!(enemy.evaluate(), -726);
+    assert_eq!(enemy.evaluate(), -736);
     // Color-swapped mirror, White to move, evaluates identically
     let mirror = Position::from_sfen("4kg3/9/9/9/9/9/9/9/8K w - 1").unwrap();
     assert_eq!(mirror.evaluate(), one_gold.evaluate());
@@ -378,12 +381,14 @@ fn king_ring_attack_counts_adjacent_enemy_pieces() {
     // the king per enemy non-king piece on a square adjacent to
     // it; material values gold 690, pawn 100, plus advancement.
     // Enemy gold beside the king on 4i: White gold is worth
-    // 690 + advancement 16, plus the 20 attack penalty
+    // 690 + advancement 16, plus the 20 attack penalty and 10
+    // cover for ring square 4h, which the gold attacks backward
     let one_gold = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kg3 b - 1").unwrap();
-    assert_eq!(one_gold.evaluate(), -726);
-    // Enemy golds on both sides: two attackers, 2*(690 + 16 + 20)
+    assert_eq!(one_gold.evaluate(), -736);
+    // Enemy golds on both sides: two attackers and two covered
+    // ring squares (6h and 4h), 2*(690 + 16 + 20 + 10)
     let two_golds = Position::from_sfen("8k/9/9/9/9/9/9/9/3gKg3 b - 1").unwrap();
-    assert_eq!(two_golds.evaluate(), -1452);
+    assert_eq!(two_golds.evaluate(), -1472);
     // Enemy gold on 1i is not adjacent to the king on 5i: no
     // attack penalty, material 690 + advancement 16 only
     let far_gold = Position::from_sfen("8k/9/9/9/9/9/9/9/4K3g b - 1").unwrap();
@@ -393,15 +398,63 @@ fn king_ring_attack_counts_adjacent_enemy_pieces() {
     let pawn = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kp3 b - 1").unwrap();
     assert_eq!(pawn.evaluate(), -168);
     // Defender and attacker on the same ring net out: Black gold
-    // 690 + defense 15, White gold 690 + advancement 16 and the
-    // 20 attack penalty
+    // 690 + defense 15, White gold 690 + advancement 16, the 20
+    // attack penalty, and 10 cover for ring square 4h
     let both = Position::from_sfen("8k/9/9/9/9/9/9/9/3GKg3 b - 1").unwrap();
-    assert_eq!(both.evaluate(), -21);
-    // The enemy king on the ring is not an attacker in this term
+    assert_eq!(both.evaluate(), -31);
+    // The enemy king on the ring is not an attacker in this
+    // term, and its cover of three ring squares (4h, 5h, 4i)
+    // is matched by the Black king covering three of its ring
+    // squares, so the kings alone still evaluate to zero
     let kings = Position::from_sfen("9/9/9/9/9/9/9/9/4Kk3 b - 1").unwrap();
     assert_eq!(kings.evaluate(), 0);
     // Color-swapped mirror, White to move, evaluates identically:
     // Black gold on 4a attacks the White king on 5a
     let mirror = Position::from_sfen("4kG3/9/9/9/9/9/9/9/8K w - 1").unwrap();
     assert_eq!(mirror.evaluate(), one_gold.evaluate());
+}
+
+#[test]
+fn king_ring_attack_cover_counts_attacked_ring_squares() {
+    // Expectations from the defined term: 10 centipawns against
+    // the king per ring square attacked by any enemy piece,
+    // counted once per square; material pawn 100 plus
+    // advancement 6 per rank progressed, gold 690 plus 2 per
+    // rank, rook 1040 plus mobility 4 per destination.
+    // White pawn on 5g attacks ring square 5h of the king on
+    // 5i: pawn 100 + advancement 36, plus 10 cover
+    let one = Position::from_sfen("8k/9/9/9/9/9/4p4/9/4K4 b - 1").unwrap();
+    assert_eq!(one.evaluate(), -146);
+    // White pawn on 5f attacks 5g, which is not a ring square:
+    // pawn 100 + advancement 30, no cover
+    let short = Position::from_sfen("8k/9/9/9/9/4p4/9/9/4K4 b - 1").unwrap();
+    assert_eq!(short.evaluate(), -130);
+    // White pawns on 6g and 4g attack ring squares 6h and 4h:
+    // two pawns at 136 and two covered squares at 10
+    let two = Position::from_sfen("8k/9/9/9/9/9/3p1p3/9/4K4 b - 1").unwrap();
+    assert_eq!(two.evaluate(), -292);
+    // White rook on 5a attacks ring square 5h down the file:
+    // rook 1040, mobility 14 destinations (7 on rank a before
+    // its own king, 7 down file 5 before the Black king), and
+    // 10 cover
+    let rook = Position::from_sfen("4r3k/9/9/9/9/9/9/9/4K4 b - 1").unwrap();
+    assert_eq!(rook.evaluate(), -1106);
+    // A Black pawn on 5e blocks the rook file, so no ring
+    // square is covered: rook mobility falls to 11 destinations
+    // (the pawn is a capture destination), pawn 100 + 24
+    let blocked = Position::from_sfen("4r3k/9/9/9/4P4/9/9/9/4K4 b - 1").unwrap();
+    assert_eq!(blocked.evaluate(), -960);
+    // A defended ring square under attack scores both parts:
+    // Black gold on 4h is 690 + advancement 2 + defense 15,
+    // White pawn on 4g is 136 and covers 4h for 10
+    let defended = Position::from_sfen("8k/9/9/9/9/9/5p3/5G3/4K4 b - 1").unwrap();
+    assert_eq!(defended.evaluate(), 561);
+    // Two enemy pieces attacking the same ring square cover it
+    // once: White gold on 4i (690 + 16, ring attacker 20) and
+    // White pawn on 4g (136) both attack 4h, cover 10 once
+    let doubled = Position::from_sfen("8k/9/9/9/9/9/5p3/9/4Kg3 b - 1").unwrap();
+    assert_eq!(doubled.evaluate(), -872);
+    // Color-swapped mirror, White to move, evaluates identically
+    let mirror = Position::from_sfen("4k4/9/4P4/9/9/9/9/9/8K w - 1").unwrap();
+    assert_eq!(mirror.evaluate(), one.evaluate());
 }
