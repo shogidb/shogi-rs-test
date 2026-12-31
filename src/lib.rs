@@ -1062,38 +1062,41 @@ impl Position {
             PieceKind::Dragon => (&ORTHOGONALS, &DIAGONALS),
             _ => unreachable!("major piece only"),
         };
-        // Destination test for one square, if on board
-        let countable = |file: i16, rank: i16| -> Option<bool> {
-            let (Ok(file), Ok(rank)) = (u8::try_from(file), u8::try_from(rank)) else {
-                return None;
-            };
-            let square = Square::new(file, rank)?;
-            Some(match self.piece_at(square) {
-                None => true,
-                Some(target) => target.color != piece.color && target.kind != PieceKind::King,
-            })
+        // Board index delta of one step: rank step is 9, file
+        // step is -1, in SFEN scan order
+        let delta = |df: i16, dr: i16| isize::from(9 * dr - df);
+        // Destination test for one board index
+        let is_destination = |index: usize| match self.board[index] {
+            None => true,
+            Some(target) => target.color != piece.color && target.kind != PieceKind::King,
         };
         let mut count = 0i32;
         for &(df, dr) in slides {
             let (mut file, mut rank) = (i16::from(from.file), i16::from(from.rank));
+            let mut index = from.index() as isize;
             loop {
                 file += df;
                 rank += dr;
-                let Some(is_destination) = countable(file, rank) else {
+                if !(1..=9).contains(&file) || !(1..=9).contains(&rank) {
                     break;
-                };
-                if is_destination {
+                }
+                index += delta(df, dr);
+                if is_destination(index as usize) {
                     count += 1;
                 }
                 // Any occupied square ends the ray
-                let square = Square::new(file as u8, rank as u8).expect("countable square");
-                if self.occupied & square_bit(square.index()) != 0 {
+                if self.board[index as usize].is_some() {
                     break;
                 }
             }
         }
         for &(df, dr) in steps {
-            if countable(i16::from(from.file) + df, i16::from(from.rank) + dr) == Some(true) {
+            let file = i16::from(from.file) + df;
+            let rank = i16::from(from.rank) + dr;
+            if (1..=9).contains(&file)
+                && (1..=9).contains(&rank)
+                && is_destination((from.index() as isize + delta(df, dr)) as usize)
+            {
                 count += 1;
             }
         }
@@ -1153,22 +1156,20 @@ impl Position {
             };
             let mut defenders = 0i32;
             let mut attackers = 0i32;
-            // Ring squares around the king
+            // Ring squares around the king, by board index:
+            // rank step is 9, file step is -1, in SFEN scan order
             for df in -1i16..=1 {
                 for dr in -1i16..=1 {
                     if df == 0 && dr == 0 {
                         continue;
                     }
-                    let (Ok(file), Ok(rank)) = (
-                        u8::try_from(i16::from(king.file) + df),
-                        u8::try_from(i16::from(king.rank) + dr),
-                    ) else {
+                    let file = i16::from(king.file) + df;
+                    let rank = i16::from(king.rank) + dr;
+                    if !(1..=9).contains(&file) || !(1..=9).contains(&rank) {
                         continue;
-                    };
-                    let Some(square) = Square::new(file, rank) else {
-                        continue;
-                    };
-                    match self.piece_at(square) {
+                    }
+                    let index = (king.index() as isize + isize::from(9 * dr - df)) as usize;
+                    match self.board[index] {
                         // Own defending piece on the ring
                         Some(piece) if piece.color == color && is_defender(piece.kind) => {
                             defenders += 1;

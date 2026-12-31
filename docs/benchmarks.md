@@ -174,6 +174,19 @@ leaf positions, as leaf scores change alpha-beta cutoffs and
 transposition-table hits. That is a measured search cost, not a
 strength measurement.
 
+## Recorded change: evaluation index arithmetic
+
+Major-piece mobility and king-ring evaluation now walk board
+indices directly (rank step 9, file step -1 in SFEN scan order)
+instead of constructing squares and re-deriving indices per
+square. Semantics are unchanged: scores, node counts, and best
+moves are identical on every case (total 92418 nodes). Total
+search time over five consecutive suite runs on the shared VM
+was 595-1039 ms (median 831 ms) before and 301-400 ms (median
+371 ms) after; load from parallel work on the same VM varies
+between runs, so the elapsed-time difference is recorded as
+measured, not claimed as the change's isolated effect.
+
 ## Undefined
 
 Evaluation terms beyond the hand-written baseline plus major-piece
