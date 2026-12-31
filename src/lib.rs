@@ -194,6 +194,11 @@ impl PieceKind {
         HAND_KINDS.iter().position(|&kind| kind == self)
     }
 
+    // Major piece test: bishop, rook, and their promoted forms
+    fn is_major(self) -> bool {
+        matches!(self, Self::Bishop | Self::Rook | Self::Horse | Self::Dragon)
+    }
+
     // Board material value in centipawns
     fn value(self) -> i32 {
         match self {
@@ -383,7 +388,8 @@ fn square_bit(index: usize) -> u128 {
 
 // Position: board, hands, side to move, move number, plus incremental
 // Zobrist hash, Black-perspective evaluation, king squares, and u128
-// bitboards (occupied, per-color, unpromoted pawns for nifu)
+// bitboards (occupied, per-color, unpromoted pawns for nifu,
+// major pieces for mobility)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     board: [Option<Piece>; 81],
@@ -396,6 +402,7 @@ pub struct Position {
     occupied: u128,
     by_color: [u128; 2],
     pawns: [u128; 2],
+    majors: [u128; 2],
 }
 
 impl Position {
@@ -527,8 +534,14 @@ impl Position {
             occupied: 0,
             by_color: [0, 0],
             pawns: [0, 0],
+            majors: [0, 0],
         };
-        (position.occupied, position.by_color, position.pawns) = position.compute_bitboards();
+        (
+            position.occupied,
+            position.by_color,
+            position.pawns,
+            position.majors,
+        ) = position.compute_bitboards();
         position.hash = position.compute_hash();
         position.eval_black = position.compute_eval_black();
         position.kings = [
@@ -646,10 +659,11 @@ impl Position {
     }
 
     // Bitboards from scratch; incremental updates must agree
-    fn compute_bitboards(&self) -> (u128, [u128; 2], [u128; 2]) {
+    fn compute_bitboards(&self) -> (u128, [u128; 2], [u128; 2], [u128; 2]) {
         let mut occupied = 0u128;
         let mut by_color = [0u128; 2];
         let mut pawns = [0u128; 2];
+        let mut majors = [0u128; 2];
         for (index, piece) in self.board.iter().enumerate() {
             if let Some(piece) = piece {
                 occupied |= square_bit(index);
@@ -657,9 +671,12 @@ impl Position {
                 if piece.kind == PieceKind::Pawn {
                     pawns[piece.color.index()] |= square_bit(index);
                 }
+                if piece.kind.is_major() {
+                    majors[piece.color.index()] |= square_bit(index);
+                }
             }
         }
-        (occupied, by_color, pawns)
+        (occupied, by_color, pawns, majors)
     }
 
     // Bitboard set for one placed piece
@@ -670,6 +687,9 @@ impl Position {
         if piece.kind == PieceKind::Pawn {
             self.pawns[piece.color.index()] |= bit;
         }
+        if piece.kind.is_major() {
+            self.majors[piece.color.index()] |= bit;
+        }
     }
 
     // Bitboard clear for one removed piece
@@ -679,6 +699,9 @@ impl Position {
         self.by_color[piece.color.index()] &= bit;
         if piece.kind == PieceKind::Pawn {
             self.pawns[piece.color.index()] &= bit;
+        }
+        if piece.kind.is_major() {
+            self.majors[piece.color.index()] &= bit;
         }
     }
 
@@ -951,7 +974,7 @@ impl Position {
         debug_assert_eq!(next.kings[0], next.find_king(Color::Black));
         debug_assert_eq!(next.kings[1], next.find_king(Color::White));
         debug_assert_eq!(
-            (next.occupied, next.by_color, next.pawns),
+            (next.occupied, next.by_color, next.pawns, next.majors),
             next.compute_bitboards()
         );
         next
@@ -982,18 +1005,102 @@ impl Position {
             .sum()
     }
 
-    // Static evaluation, side-to-move perspective, centipawns; O(1)
-    // from the incremental Black-perspective total
+    // Static evaluation, side-to-move perspective, centipawns;
+    // incremental material total plus major-piece mobility
     pub fn evaluate(&self) -> i32 {
         debug_assert_eq!(self.eval_black, self.compute_eval_black());
+        let total_black = self.eval_black + self.mobility_black();
         match self.turn {
-            Color::Black => self.eval_black,
-            Color::White => -self.eval_black,
+            Color::Black => total_black,
+            Color::White => -total_black,
         }
     }
 
-    // Evaluation from scratch, Black perspective; incremental total
-    // must agree
+    // Major-piece mobility, Black perspective, centipawns. The term
+    // form follows the mobility term in C. E. Shannon, "Programming
+    // a Computer for Playing Chess", Philosophical Magazine, 1950,
+    // https://doi.org/10.1080/14786445008521796 adapted here to
+    // bishop, rook, horse, and dragon only: each counts its
+    // pseudo-legal destinations (empty or enemy-occupied squares,
+    // king capture excluded, king safety ignored) at
+    // MOBILITY_WEIGHT centipawns per square. Major-piece mobility
+    // as a shogi evaluation feature is also named in T. Takizawa,
+    // "Computer Shogi 2000 through 2004",
+    // https://waseda.repo.nii.ac.jp/record/6910/files/KyoyoShogakuKenkyu_118_Takizawa.pdf
+    // The weight is a hand-set constant of this engine, not a value
+    // from either paper. No code or constants are taken from any
+    // existing engine.
+    fn mobility_black(&self) -> i32 {
+        let mut score = 0i32;
+        let mut majors = self.majors[0] | self.majors[1];
+        while majors != 0 {
+            let index = majors.trailing_zeros() as usize;
+            majors &= majors - 1;
+            let piece = self.board[index].expect("bitboard matches board");
+            let destinations = self.major_destinations(piece, Square::from_index(index));
+            match piece.color {
+                Color::Black => score += destinations * MOBILITY_WEIGHT,
+                Color::White => score -= destinations * MOBILITY_WEIGHT,
+            }
+        }
+        score
+    }
+
+    // Pseudo-legal destination count of one major piece: rays stop
+    // at the first occupied square, counted only for an enemy
+    // non-king; horse and dragon add their step squares the same way
+    fn major_destinations(&self, piece: Piece, from: Square) -> i32 {
+        // Board direction pairs
+        type Directions = &'static [(i16, i16)];
+        const DIAGONALS: [(i16, i16); 4] = [(-1, -1), (1, -1), (-1, 1), (1, 1)];
+        const ORTHOGONALS: [(i16, i16); 4] = [(0, -1), (0, 1), (-1, 0), (1, 0)];
+        let (slides, steps): (Directions, Directions) = match piece.kind {
+            PieceKind::Bishop => (&DIAGONALS, &[]),
+            PieceKind::Rook => (&ORTHOGONALS, &[]),
+            PieceKind::Horse => (&DIAGONALS, &ORTHOGONALS),
+            PieceKind::Dragon => (&ORTHOGONALS, &DIAGONALS),
+            _ => unreachable!("major piece only"),
+        };
+        // Destination test for one square, if on board
+        let countable = |file: i16, rank: i16| -> Option<bool> {
+            let (Ok(file), Ok(rank)) = (u8::try_from(file), u8::try_from(rank)) else {
+                return None;
+            };
+            let square = Square::new(file, rank)?;
+            Some(match self.piece_at(square) {
+                None => true,
+                Some(target) => target.color != piece.color && target.kind != PieceKind::King,
+            })
+        };
+        let mut count = 0i32;
+        for &(df, dr) in slides {
+            let (mut file, mut rank) = (i16::from(from.file), i16::from(from.rank));
+            loop {
+                file += df;
+                rank += dr;
+                let Some(is_destination) = countable(file, rank) else {
+                    break;
+                };
+                if is_destination {
+                    count += 1;
+                }
+                // Any occupied square ends the ray
+                let square = Square::new(file as u8, rank as u8).expect("countable square");
+                if self.occupied & square_bit(square.index()) != 0 {
+                    break;
+                }
+            }
+        }
+        for &(df, dr) in steps {
+            if countable(i16::from(from.file) + df, i16::from(from.rank) + dr) == Some(true) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    // Material evaluation from scratch, Black perspective, mobility
+    // excluded; incremental total must agree
     fn compute_eval_black(&self) -> i32 {
         let mut score = 0i32;
         for (index, piece) in self.board.iter().enumerate() {
@@ -1419,6 +1526,10 @@ fn hand_key(color: Color, hand_index: usize, count: u8) -> u64 {
     let index = ((color.index() * 7 + hand_index) * 64 + usize::from(count)) as u64;
     splitmix64(0xE703_7ED1_A0B4_28DB ^ index)
 }
+
+// Mobility weight, centipawns per major-piece destination square;
+// see `mobility_black` for the term definition and its source
+const MOBILITY_WEIGHT: i32 = 4;
 
 // Board piece evaluation contribution, Black perspective
 fn signed_eval(piece: Piece, square: Square) -> i32 {

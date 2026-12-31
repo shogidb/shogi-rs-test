@@ -11,8 +11,10 @@
 - SFEN parse and format with canonical hand order.
 - USI move parse and format; USI engine loop (`usi`, `isready`,
   `position`, `go depth`, `go movetime`, `quit`).
-- Static evaluation: material, hand values, advancement bonus,
-  maintained incrementally.
+- Static evaluation: material, hand values, and advancement bonus
+  maintained incrementally, plus major-piece (bishop, rook, horse,
+  dragon) mobility at 4 centipawns per pseudo-legal destination
+  square. Sources for the mobility term are cited in the source.
 - Search: iterative-deepening negamax alpha-beta, Zobrist
   transposition table, MVV-LVA capture ordering, killer moves,
   history heuristic, capture quiescence, mate scores, and a

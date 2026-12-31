@@ -83,10 +83,40 @@ signal.
 Perft totals move the same way: 334.5 ms before, 15.1 ms after, with
 perft counts unchanged (startpos depth 3 is 25470 in both).
 
+## Recorded change: major-piece mobility
+
+One evaluation term added: bishop, rook, horse, and dragon each
+score 4 centipawns per pseudo-legal destination square (empty or
+enemy-occupied, king capture excluded, king safety ignored), Black
+minus White. Sources are cited in the source code at the term.
+Scores and node counts are deterministic; elapsed times in this
+measurement varied widely between repeated runs on the shared VM
+(total search 361 ms and 680 ms in consecutive runs, against
+156.6 ms in one pre-change run), so no elapsed-time claim is made
+from them. Playing strength is not measured; self-play conditions
+are undefined.
+
+| Case | Score before | Score after | Nodes before | Nodes after |
+| --- | ---: | ---: | ---: | ---: |
+| startpos | 0 | 4 | 5847 | 14234 |
+| opening-pawn-exchange | 2241 | 2269 | 27831 | 30901 |
+| bishop-exchange | 7 | -21 | 21618 | 22572 |
+| castle-build | 0 | 0 | 13151 | 20231 |
+| hands | 0 | 0 | 2275 | 2689 |
+| mate-in-one | 999999 | 999999 | 198 | 198 |
+| mate-in-one-white | 999999 | 999999 | 198 | 198 |
+| mate-in-three | 999997 | 999997 | 1074 | 1144 |
+| total | | | 72192 | 92167 |
+
+Mate scores are unchanged. Node counts rise on every non-mate
+case: the mobility term changes leaf scores and therefore
+alpha-beta cutoffs and transposition-table hits at these depths.
+That is a measured search cost, not a strength measurement.
+
 ## Undefined
 
-Evaluation terms beyond the hand-written baseline (piece-square
-tables, king safety, mobility), self-play
+Evaluation terms beyond the hand-written baseline plus major-piece
+mobility (piece-square tables, king safety), self-play
 strength measurement, and clock allocation from `btime`/`wtime`/
 `byoyomi` are not decided. `go movetime` is supported as a deadline;
 how a clock budget maps to a deadline is open.

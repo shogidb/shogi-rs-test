@@ -260,11 +260,40 @@ fn timed_search_returns_legal_move() {
 
 #[test]
 fn evaluation_after_capture_matches_material() {
-    // Rook captures promoted pawn: rook 1040 plus pawn in hand 115,
-    // White to move sees the negative
+    // Rook captures promoted pawn: rook 1040 plus pawn in hand 115
+    // plus rook mobility on 5e (8 file squares and 8 rank squares,
+    // 4 centipawns each = 64); White to move sees the negative
     let position = Position::from_sfen("8k/9/9/9/4+p4/9/9/9/4R3K b - 1").unwrap();
     let next = position.apply_usi("5i5e").unwrap();
-    assert_eq!(next.evaluate(), -1155);
+    assert_eq!(next.evaluate(), -1219);
+}
+
+#[test]
+fn major_piece_mobility_counts_destinations() {
+    // Expectations from bishop movement rules and the defined weight
+    // of 4 centipawns per destination square; bishop value is 890.
+    // Bishop on 5e: two diagonals have 4 squares, the two toward
+    // file 1 stop before the kings on 1a and 1i with 3 each, and
+    // king squares are not destinations: 890 + 14*4
+    let center = Position::from_sfen("8k/9/9/9/4B4/9/9/9/8K b - 1").unwrap();
+    assert_eq!(center.evaluate(), 946);
+    // Bishop on 9i reaches only one diagonal, 7 squares before the
+    // king on 1a: 890 + 7*4
+    let corner = Position::from_sfen("8k/9/9/9/9/9/9/9/B7K b - 1").unwrap();
+    assert_eq!(corner.evaluate(), 918);
+    // Color-swapped mirror, White to move, evaluates identically
+    let mirror = Position::from_sfen("8K/9/9/9/4b4/9/9/9/8k w - 1").unwrap();
+    assert_eq!(mirror.evaluate(), center.evaluate());
+    // Enemy pawn on 6d is a capture destination and stops that ray
+    // (4 squares become 1): mobility 11 squares; White pawn value
+    // 100 + advancement 18
+    let blocked_by_enemy = Position::from_sfen("8k/9/9/3p5/4B4/9/9/9/8K b - 1").unwrap();
+    assert_eq!(blocked_by_enemy.evaluate(), 890 + 11 * 4 - 118);
+    // Own pawn on 6d is not a destination and stops that ray
+    // (4 squares become 0): mobility 10 squares; Black pawn value
+    // 100 + advancement 30
+    let blocked_by_own = Position::from_sfen("8k/9/9/3P5/4B4/9/9/9/8K b - 1").unwrap();
+    assert_eq!(blocked_by_own.evaluate(), 890 + 10 * 4 + 130);
 }
 
 #[test]
