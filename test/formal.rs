@@ -266,3 +266,42 @@ fn evaluation_after_capture_matches_material() {
     let next = position.apply_usi("5i5e").unwrap();
     assert_eq!(next.evaluate(), -1155);
 }
+
+#[test]
+fn check_detection_by_piece_kind() {
+    // Expectations from piece movement rules; Black king on 5e unless noted
+    let black_in_check = |sfen: &str| Position::from_sfen(sfen).unwrap().is_in_check(Color::Black);
+    // Rook ray blocked by an intervening pawn; unblocked ray checks
+    assert!(!black_in_check("4r3k/9/9/9/4P4/9/9/4K4/9 b - 1"));
+    assert!(black_in_check("4r3k/9/9/9/9/9/9/4K4/9 b - 1"));
+    // White lance slides toward rank 9; a pawn blocks it
+    assert!(black_in_check("4l3k/9/9/9/9/9/9/9/4K4 b - 1"));
+    assert!(!black_in_check("4l3k/9/9/9/4P4/9/9/9/4K4 b - 1"));
+    // Black lance checks only toward rank 1
+    let lance = Position::from_sfen("4k4/9/9/9/9/9/9/9/4L4 b - 1").unwrap();
+    assert!(lance.is_in_check(Color::White));
+    let lance = Position::from_sfen("4L4/9/9/9/9/9/9/9/4k4 b - 1").unwrap();
+    assert!(!lance.is_in_check(Color::White));
+    // Horse: orthogonal step and diagonal slide, no orthogonal slide
+    assert!(black_in_check("8k/9/9/4+b4/4K4/9/9/9/9 b - 1"));
+    assert!(!black_in_check("8k/9/4+b4/9/4K4/9/9/9/9 b - 1"));
+    assert!(black_in_check("8k/9/6+b2/9/4K4/9/9/9/9 b - 1"));
+    // Dragon: diagonal step and orthogonal slide, no diagonal slide
+    assert!(black_in_check("8k/9/9/5+r3/4K4/9/9/9/9 b - 1"));
+    assert!(!black_in_check("8k/9/6+r2/9/4K4/9/9/9/9 b - 1"));
+    assert!(black_in_check("4+r3k/9/9/9/4K4/9/9/9/9 b - 1"));
+    // Knight jumps two ranks forward, never backward
+    assert!(black_in_check("8k/9/5n3/9/4K4/9/9/9/9 b - 1"));
+    assert!(!black_in_check("8k/9/9/9/4K4/9/5n3/9/9 b - 1"));
+    // Gold and promoted pawn: no back-diagonal attack, straight back yes
+    assert!(!black_in_check("8k/9/9/9/4K4/5g3/9/9/9 b - 1"));
+    assert!(black_in_check("8k/9/9/9/4K4/4g4/9/9/9 b - 1"));
+    assert!(!black_in_check("8k/9/9/9/4K4/5+p3/9/9/9 b - 1"));
+    assert!(black_in_check("8k/9/9/9/4K4/4+p4/9/9/9 b - 1"));
+    // Silver: back-diagonal yes, sideways no
+    assert!(black_in_check("8k/9/9/9/4K4/5s3/9/9/9 b - 1"));
+    assert!(!black_in_check("8k/9/9/9/4Ks3/9/9/9/9 b - 1"));
+    // Pawn attacks straight forward only
+    assert!(black_in_check("8k/9/9/4p4/4K4/9/9/9/9 b - 1"));
+    assert!(!black_in_check("8k/9/9/9/4K4/4p4/9/9/9 b - 1"));
+}

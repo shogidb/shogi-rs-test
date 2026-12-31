@@ -53,10 +53,40 @@ and for moves landing beside the enemy king raised total nodes from
 72192 to 106904, with `hands` alone rising from 2275 to 8100. It is
 not in the code.
 
+## Recorded change: bitboard move generation
+
+Mailbox board plus incrementally maintained `u128` bitboards
+(occupied, per-color, unpromoted pawns). Move generation iterates set
+bits in board-index order, drops iterate empty squares with a
+precomputed nifu file mask, slider rays stop at the first occupied
+square, and attack tests look outward from the target square (leaper
+offsets plus first-occupied piece per ray) instead of scanning the
+board. Quiescence outside check generates legal captures directly
+instead of enumerating drops and quiet moves. Move order is unchanged,
+so scores, node counts, and best moves are identical on every case;
+only elapsed time moves. Times below are single runs on a shared VM
+and vary between runs; the invariant columns are the regression
+signal.
+
+| Case | Score | Nodes | Search ms before | Search ms after |
+| --- | ---: | ---: | ---: | ---: |
+| startpos | 0 | 5847 | 316.2 | 8.0 |
+| opening-pawn-exchange | 2241 | 27831 | 2705.7 | 79.7 |
+| bishop-exchange | 7 | 21618 | 1332.1 | 50.9 |
+| castle-build | 0 | 13151 | 693.8 | 24.7 |
+| hands | 0 | 2275 | 324.0 | 10.7 |
+| mate-in-one | 999999 | 198 | 0.16 | 0.09 |
+| mate-in-one-white | 999999 | 198 | 0.12 | 0.07 |
+| mate-in-three | 999997 | 1074 | 0.80 | 0.47 |
+| total | | 72192 | 5372.9 | 174.7 |
+
+Perft totals move the same way: 334.5 ms before, 15.1 ms after, with
+perft counts unchanged (startpos depth 3 is 25470 in both).
+
 ## Undefined
 
-Bitboard move generation, evaluation terms beyond the hand-written
-baseline (piece-square tables, king safety, mobility), self-play
+Evaluation terms beyond the hand-written baseline (piece-square
+tables, king safety, mobility), self-play
 strength measurement, and clock allocation from `btime`/`wtime`/
 `byoyomi` are not decided. `go movetime` is supported as a deadline;
 how a clock budget maps to a deadline is open.

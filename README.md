@@ -6,6 +6,8 @@
 
 - Legal move generation: piece movement, drops, promotion (optional and
   forced), nifu, dead-square drop bans, uchifuzume, king safety.
+  Mailbox board with incrementally maintained `u128` bitboards;
+  attack tests look outward from the target square.
 - SFEN parse and format with canonical hand order.
 - USI move parse and format; USI engine loop (`usi`, `isready`,
   `position`, `go depth`, `go movetime`, `quit`).
@@ -45,6 +47,6 @@ of shogi and SFEN/USI notation, including initial-position perft counts
 
 Not yet decided, and not invented here: repetition and perpetual-check
 adjudication, entering-king declaration, clock allocation from
-`btime`/`wtime`/`byoyomi`, opening book, parallel search, bitboard
-move generation, evaluation model beyond the hand-written baseline,
+`btime`/`wtime`/`byoyomi`, opening book, parallel search,
+evaluation model beyond the hand-written baseline,
 self-play strength measurement, and any GUI or network interface.

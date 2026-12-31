@@ -373,8 +373,17 @@ impl std::error::Error for Error {}
 // Initial position SFEN
 pub const STARTPOS_SFEN: &str = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1";
 
+// All 81 squares as a u128 bitboard, bit = board array index
+const ALL_SQUARES: u128 = (1u128 << 81) - 1;
+
+// Single-square bitboard
+fn square_bit(index: usize) -> u128 {
+    1u128 << index
+}
+
 // Position: board, hands, side to move, move number, plus incremental
-// Zobrist hash, Black-perspective evaluation, and king squares
+// Zobrist hash, Black-perspective evaluation, king squares, and u128
+// bitboards (occupied, per-color, unpromoted pawns for nifu)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     board: [Option<Piece>; 81],
@@ -384,6 +393,9 @@ pub struct Position {
     hash: u64,
     eval_black: i32,
     kings: [Option<Square>; 2],
+    occupied: u128,
+    by_color: [u128; 2],
+    pawns: [u128; 2],
 }
 
 impl Position {
@@ -512,7 +524,11 @@ impl Position {
             hash: 0,
             eval_black: 0,
             kings: [None, None],
+            occupied: 0,
+            by_color: [0, 0],
+            pawns: [0, 0],
         };
+        (position.occupied, position.by_color, position.pawns) = position.compute_bitboards();
         position.hash = position.compute_hash();
         position.eval_black = position.compute_eval_black();
         position.kings = [
@@ -629,38 +645,142 @@ impl Position {
         self.kings[color.index()]
     }
 
-    // Attack test on one square
-    fn is_attacked(&self, target: Square, by: Color) -> bool {
-        self.board.iter().enumerate().any(|(index, piece)| {
-            let Some(piece) = piece else { return false };
-            piece.color == by
-                && attacks_from(Square::from_index(index), *piece).any(|square| {
-                    square == target && self.path_clear(Square::from_index(index), square)
-                })
-        })
+    // Bitboards from scratch; incremental updates must agree
+    fn compute_bitboards(&self) -> (u128, [u128; 2], [u128; 2]) {
+        let mut occupied = 0u128;
+        let mut by_color = [0u128; 2];
+        let mut pawns = [0u128; 2];
+        for (index, piece) in self.board.iter().enumerate() {
+            if let Some(piece) = piece {
+                occupied |= square_bit(index);
+                by_color[piece.color.index()] |= square_bit(index);
+                if piece.kind == PieceKind::Pawn {
+                    pawns[piece.color.index()] |= square_bit(index);
+                }
+            }
+        }
+        (occupied, by_color, pawns)
     }
 
-    // Sliding path clearance between adjacent-ray squares
-    fn path_clear(&self, from: Square, to: Square) -> bool {
-        let delta_file = i16::from(to.file) - i16::from(from.file);
-        let delta_rank = i16::from(to.rank) - i16::from(from.rank);
-        // Knight jumps have no path to block
-        if delta_file != 0 && delta_rank != 0 && delta_file.abs() != delta_rank.abs() {
+    // Bitboard set for one placed piece
+    fn bb_set(&mut self, piece: Piece, square: Square) {
+        let bit = square_bit(square.index());
+        self.occupied |= bit;
+        self.by_color[piece.color.index()] |= bit;
+        if piece.kind == PieceKind::Pawn {
+            self.pawns[piece.color.index()] |= bit;
+        }
+    }
+
+    // Bitboard clear for one removed piece
+    fn bb_clear(&mut self, piece: Piece, square: Square) {
+        let bit = !square_bit(square.index());
+        self.occupied &= bit;
+        self.by_color[piece.color.index()] &= bit;
+        if piece.kind == PieceKind::Pawn {
+            self.pawns[piece.color.index()] &= bit;
+        }
+    }
+
+    // Step attacker test: piece of `by` at target minus (df, dr)
+    fn attacked_by_step(
+        &self,
+        target: Square,
+        by: Color,
+        df: i16,
+        dr: i16,
+        kinds: &[PieceKind],
+    ) -> bool {
+        let file = i16::from(target.file) - df;
+        let rank = i16::from(target.rank) - dr;
+        let (Ok(file), Ok(rank)) = (u8::try_from(file), u8::try_from(rank)) else {
+            return false;
+        };
+        let Some(square) = Square::new(file, rank) else {
+            return false;
+        };
+        self.piece_at(square)
+            .is_some_and(|piece| piece.color == by && kinds.contains(&piece.kind))
+    }
+
+    // Attack test on one square, reverse lookup from the target:
+    // leaper offsets plus first-occupied piece on each slider ray
+    fn is_attacked(&self, target: Square, by: Color) -> bool {
+        use PieceKind::{
+            Bishop, Dragon, Gold, Horse, King, Knight, Lance, Pawn, PromKnight, PromLance,
+            PromPawn, PromSilver, Rook, Silver,
+        };
+        // Gold-movement kinds
+        const GOLD_LIKE: &[PieceKind] = &[Gold, PromPawn, PromLance, PromKnight, PromSilver];
+        let f = i16::from(by.forward());
+        // Leaper offsets, attacker-to-target deltas
+        let steps: [(i16, i16, &[PieceKind]); 10] = [
+            (0, f, &[Pawn, Silver, King, Horse]),
+            (-1, f, &[Silver, King, Dragon]),
+            (1, f, &[Silver, King, Dragon]),
+            (-1, 0, &[King, Horse]),
+            (1, 0, &[King, Horse]),
+            (0, -f, &[King, Horse]),
+            (-1, -f, &[Silver, King, Dragon]),
+            (1, -f, &[Silver, King, Dragon]),
+            (-1, 2 * f, &[Knight]),
+            (1, 2 * f, &[Knight]),
+        ];
+        if steps
+            .iter()
+            .any(|&(df, dr, kinds)| self.attacked_by_step(target, by, df, dr, kinds))
+        {
             return true;
         }
-        let step_file = delta_file.signum();
-        let step_rank = (i16::from(to.rank) - i16::from(from.rank)).signum();
-        let mut file = i16::from(from.file) + step_file;
-        let mut rank = i16::from(from.rank) + step_rank;
-        while (file, rank) != (i16::from(to.file), i16::from(to.rank)) {
-            let square = Square::new(file as u8, rank as u8).expect("ray stays on board");
-            if self.piece_at(square).is_some() {
-                return false;
-            }
-            file += step_file;
-            rank += step_rank;
+        // Gold-like offsets: forward three, sides, straight back
+        if [(-1, f), (0, f), (1, f), (-1, 0), (1, 0), (0, -f)]
+            .iter()
+            .any(|&(df, dr)| self.attacked_by_step(target, by, df, dr, GOLD_LIKE))
+        {
+            return true;
         }
-        true
+        // Slider rays: first occupied piece decides
+        for (df, dr) in [
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ] {
+            let mut file = i16::from(target.file);
+            let mut rank = i16::from(target.rank);
+            loop {
+                file += df;
+                rank += dr;
+                let (Ok(f2), Ok(r2)) = (u8::try_from(file), u8::try_from(rank)) else {
+                    break;
+                };
+                let Some(square) = Square::new(f2, r2) else {
+                    break;
+                };
+                let Some(piece) = self.piece_at(square) else {
+                    continue;
+                };
+                if piece.color == by {
+                    let diagonal = df != 0 && dr != 0;
+                    let slides = match piece.kind {
+                        Bishop | Horse => diagonal,
+                        Rook | Dragon => !diagonal,
+                        // Lance slides forward; attacker sits behind target
+                        Lance => df == 0 && dr == -f,
+                        _ => false,
+                    };
+                    if slides {
+                        return true;
+                    }
+                }
+                break;
+            }
+        }
+        false
     }
 
     // Check test for one side
@@ -669,19 +789,18 @@ impl Position {
             .is_some_and(|king| self.is_attacked(king, color.opposite()))
     }
 
-    // Pseudo-legal moves: piece movement, drops, promotion rules
+    // Pseudo-legal moves: piece movement, drops, promotion rules.
+    // Order is board-index order for board moves, then hand-kind and
+    // board-index order for drops; search node counts depend on it
     fn pseudo_legal_moves(&self) -> Vec<Move> {
         let mut moves = Vec::new();
-        for (index, piece) in self.board.iter().enumerate() {
-            let Some(piece) = piece else { continue };
-            if piece.color != self.turn {
-                continue;
-            }
+        let mut own = self.by_color[self.turn.index()];
+        while own != 0 {
+            let index = own.trailing_zeros() as usize;
+            own &= own - 1;
+            let piece = self.board[index].expect("bitboard matches board");
             let from = Square::from_index(index);
-            for to in attacks_from(from, *piece) {
-                if !self.path_clear(from, to) {
-                    continue;
-                }
+            for to in attacks_from(from, piece, self.occupied) {
                 match self.piece_at(to) {
                     Some(target) if target.color == self.turn => continue,
                     Some(target) if target.kind == PieceKind::King => continue,
@@ -703,39 +822,37 @@ impl Position {
                 }
             }
         }
-        // Drops, with nifu and dead-square bans
+        // Drops on empty squares, with nifu and dead-square bans
+        let empty = !self.occupied & ALL_SQUARES;
+        // Files already holding an own unpromoted pawn, for nifu
+        let mut pawn_files = [false; 10];
+        let mut pawns = self.pawns[self.turn.index()];
+        while pawns != 0 {
+            let index = pawns.trailing_zeros() as usize;
+            pawns &= pawns - 1;
+            pawn_files[usize::from(Square::from_index(index).file)] = true;
+        }
         for (index, kind) in HAND_KINDS.iter().enumerate() {
             if self.hands[self.turn.index()][index] == 0 {
                 continue;
             }
-            for square_index in 0..81 {
+            let mut targets = empty;
+            while targets != 0 {
+                let square_index = targets.trailing_zeros() as usize;
+                targets &= targets - 1;
                 let to = Square::from_index(square_index);
-                if self.board[square_index].is_some() {
-                    continue;
-                }
                 match kind {
                     PieceKind::Pawn | PieceKind::Lance if self.turn.is_dead_rank(to.rank) => {
                         continue;
                     }
                     PieceKind::Knight if self.turn.is_dead_knight_rank(to.rank) => continue,
-                    PieceKind::Pawn if self.has_own_pawn_on_file(to.file) => continue,
+                    PieceKind::Pawn if pawn_files[usize::from(to.file)] => continue,
                     _ => {}
                 }
                 moves.push(Move::drop(*kind, to));
             }
         }
         moves
-    }
-
-    // Nifu test
-    fn has_own_pawn_on_file(&self, file: u8) -> bool {
-        (1..=9).any(|rank| {
-            self.piece_at(Square { file, rank })
-                == Some(Piece {
-                    color: self.turn,
-                    kind: PieceKind::Pawn,
-                })
-        })
     }
 
     // Single-move legality: king safety and uchifuzume
@@ -763,11 +880,21 @@ impl Position {
             .collect()
     }
 
+    // Legal captures only, same relative order as in `legal_moves`;
+    // quiescence outside check searches no quiet move or drop
+    fn legal_captures(&self) -> Vec<Move> {
+        self.pseudo_legal_moves()
+            .into_iter()
+            .filter(|mv| self.is_capture(*mv) && self.is_legal(*mv))
+            .collect()
+    }
+
     // Apply a move assumed pseudo-legal; hash, evaluation, and king
     // squares update incrementally
     fn apply_unchecked(&self, mv: Move) -> Self {
         let mut next = self.clone();
         if let Some(captured) = next.board[mv.to.index()].take() {
+            next.bb_clear(captured, mv.to);
             let index = captured
                 .kind
                 .base()
@@ -784,6 +911,7 @@ impl Position {
         match (mv.from, mv.drop) {
             (Some(from), _) => {
                 let mut piece = next.board[from.index()].take().expect("origin occupied");
+                next.bb_clear(piece, from);
                 next.hash ^= piece_key(piece, from);
                 next.eval_black -= signed_eval(piece, from);
                 if mv.promote {
@@ -794,6 +922,7 @@ impl Position {
                 }
                 next.hash ^= piece_key(piece, mv.to);
                 next.eval_black += signed_eval(piece, mv.to);
+                next.bb_set(piece, mv.to);
                 next.board[mv.to.index()] = Some(piece);
             }
             (None, Some(kind)) => {
@@ -809,6 +938,7 @@ impl Position {
                 };
                 next.hash ^= piece_key(piece, mv.to);
                 next.eval_black += signed_eval(piece, mv.to);
+                next.bb_set(piece, mv.to);
                 next.board[mv.to.index()] = Some(piece);
             }
             (None, None) => unreachable!("move has neither origin nor drop kind"),
@@ -820,6 +950,10 @@ impl Position {
         debug_assert_eq!(next.eval_black, next.compute_eval_black());
         debug_assert_eq!(next.kings[0], next.find_king(Color::Black));
         debug_assert_eq!(next.kings[1], next.find_king(Color::White));
+        debug_assert_eq!(
+            (next.occupied, next.by_color, next.pawns),
+            next.compute_bitboards()
+        );
         next
     }
 
@@ -950,7 +1084,17 @@ impl Position {
     // Legal moves ordered: TT move, captures by MVV-LVA, killers,
     // history, quiet promotions ahead of plain quiet moves
     fn ordered_moves(&self, searcher: &Searcher, tt_move: Option<Move>, ply: u32) -> Vec<Move> {
-        let mut moves = self.legal_moves();
+        self.order_moves(self.legal_moves(), searcher, tt_move, ply)
+    }
+
+    // Order a given move list; stable sort keeps equal-key order
+    fn order_moves(
+        &self,
+        mut moves: Vec<Move>,
+        searcher: &Searcher,
+        tt_move: Option<Move>,
+        ply: u32,
+    ) -> Vec<Move> {
         moves.sort_by_cached_key(|mv| {
             std::cmp::Reverse(searcher.order_score(self, *mv, tt_move, ply))
         });
@@ -1203,14 +1347,21 @@ impl Searcher {
             }
             alpha = alpha.max(stand_pat);
         }
-        let moves = position.ordered_moves(self, None, ply);
+        // In check every evasion is searched; otherwise captures only,
+        // generated directly so drops are never enumerated here
+        let moves = if in_check {
+            position.ordered_moves(self, None, ply)
+        } else {
+            position.order_moves(position.legal_captures(), self, None, ply)
+        };
         if moves.is_empty() {
-            return -MATE_SCORE + ply as i32;
+            // No capture is not mate while a quiet legal move exists
+            if in_check || !position.has_legal_move() {
+                return -MATE_SCORE + ply as i32;
+            }
+            return alpha;
         }
         for mv in moves {
-            if !in_check && !position.is_capture(mv) {
-                continue;
-            }
             let next = position.apply_unchecked(mv);
             let score = -self.quiescence(&next, -beta, -alpha, ply + 1);
             if self.aborted {
@@ -1310,7 +1461,8 @@ pub struct SearchResult {
     pub depth: u32,
 }
 
-// Attacked squares from one piece, ignoring blockers; allocation-free
+// Attacked squares from one piece; slider rays stop at the first
+// occupied square, inclusive; allocation-free
 struct AttackSquares {
     buffer: [Square; 32],
     len: usize,
@@ -1334,7 +1486,7 @@ impl Iterator for AttackSquares {
 // Step and slide offsets; second component counts forward steps
 type Offsets = &'static [(i8, i8)];
 
-fn attacks_from(from: Square, piece: Piece) -> AttackSquares {
+fn attacks_from(from: Square, piece: Piece, occupied: u128) -> AttackSquares {
     let (steps, slides): (Offsets, Offsets) = match piece.kind {
         PieceKind::Pawn => (&[(0, 1)], &[]),
         PieceKind::Lance => (&[], &[(0, 1)]),
@@ -1386,7 +1538,7 @@ fn attacks_from(from: Square, piece: Piece) -> AttackSquares {
             squares.len += 1;
         }
     }
-    // Sliding rays; blockers handled by caller
+    // Sliding rays, truncated at the first occupied square
     for &(df, forward_steps) in slides {
         let mut file = i16::from(from.file);
         let mut rank = i16::from(from.rank);
@@ -1401,6 +1553,9 @@ fn attacks_from(from: Square, piece: Piece) -> AttackSquares {
             };
             squares.buffer[squares.len] = square;
             squares.len += 1;
+            if occupied & square_bit(square.index()) != 0 {
+                break;
+            }
         }
     }
     squares
