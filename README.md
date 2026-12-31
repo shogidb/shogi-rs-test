@@ -1,3 +1,43 @@
 # shogi-rs-test
 
-[WIP] Shogi engine and library in Rust
+[WIP] Shogi engine and library in Rust.
+
+## Status
+
+- Legal move generation: piece movement, drops, promotion (optional and
+  forced), nifu, dead-square drop bans, uchifuzume, king safety.
+- SFEN parse and format with canonical hand order.
+- USI move parse and format; USI engine loop (`usi`, `isready`,
+  `position`, `go depth`, `quit`).
+- Static evaluation: material, hand values, advancement bonus.
+- Search: negamax alpha-beta with capture quiescence and mate scores.
+- Formal benchmark binary over a fixed suite, JSON lines output,
+  checkpoint append and resume.
+
+## Usage
+
+```sh
+cargo run --release            # USI engine on stdin/stdout
+cargo run --release --bin bench
+cargo run --release --bin bench -- --checkpoint bench.checkpoint.jsonl
+```
+
+## Gate
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
+```
+
+Formal tests live in `test/formal.rs`. Expectations come from the rules
+of shogi and SFEN/USI notation, including initial-position perft counts
+30 / 900 / 25470 at depths 1-3.
+
+## Undefined
+
+Not yet decided, and not invented here: repetition and perpetual-check
+adjudication, entering-king declaration, time management, opening book,
+transposition table, parallel search, evaluation model beyond the
+hand-written baseline, and any GUI or network interface.

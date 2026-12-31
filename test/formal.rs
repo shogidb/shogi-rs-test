@@ -1,0 +1,196 @@
+// Formal tests: expectations from shogi rules and SFEN/USI notation
+
+use shogi_rs_test::{Color, Move, PieceKind, Position, STARTPOS_SFEN};
+
+// Legal move USI list
+fn usi_moves(position: &Position) -> Vec<String> {
+    position
+        .legal_moves()
+        .iter()
+        .map(|mv| mv.to_usi())
+        .collect()
+}
+
+#[test]
+fn sfen_round_trip_startpos() {
+    assert_eq!(Position::startpos().to_sfen(), STARTPOS_SFEN);
+}
+
+#[test]
+fn sfen_round_trip_hands_and_promoted() {
+    // Canonical hand order: Black RBGSNLP, then White rbgsnlp
+    let sfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b RB2G3Prb2g3p 1";
+    assert_eq!(Position::from_sfen(sfen).unwrap().to_sfen(), sfen);
+    let promoted = "8k/9/7+G1/9/4+P4/9/9/9/8K b - 1";
+    // +G is not a piece; promoted gold does not exist
+    assert!(Position::from_sfen(promoted).is_err());
+    let promoted = "8k/9/9/9/4+P4/9/9/9/8K w - 2";
+    assert_eq!(Position::from_sfen(promoted).unwrap().to_sfen(), promoted);
+}
+
+#[test]
+fn sfen_rejects_malformed() {
+    for bad in [
+        "",
+        "9/9/9 b - 1",
+        "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL x - 1",
+        "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b K 1",
+        "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 0",
+        "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSN b - 1",
+    ] {
+        assert!(Position::from_sfen(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn perft_startpos_matches_rule_counts() {
+    // Known legal-move path counts from the initial position
+    let position = Position::startpos();
+    assert_eq!(position.perft(1), 30);
+    assert_eq!(position.perft(2), 900);
+    assert_eq!(position.perft(3), 25_470);
+}
+
+#[test]
+fn usi_move_round_trip() {
+    for text in ["7g7f", "8h2b+", "P*5e", "9i9h", "1a1b+"] {
+        assert_eq!(Move::from_usi(text).unwrap().to_usi(), text);
+    }
+    for bad in ["", "7g", "7g7", "K*5e", "P*5j", "0g7f", "7g7f++"] {
+        assert!(Move::from_usi(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn apply_moves_updates_sfen() {
+    let position = Position::startpos()
+        .apply_usi("7g7f")
+        .unwrap()
+        .apply_usi("3c3d")
+        .unwrap();
+    assert_eq!(
+        position.to_sfen(),
+        "lnsgkgsnl/1r5b1/pppppp1pp/6p2/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL b - 3"
+    );
+    assert_eq!(position.turn(), Color::Black);
+    assert_eq!(position.move_number(), 3);
+}
+
+#[test]
+fn capture_goes_to_hand_demoted() {
+    // Black rook captures promoted pawn; pawn enters hand unpromoted
+    let position = Position::from_sfen("8k/9/9/9/4+p4/9/9/9/4R3K b - 1").unwrap();
+    let next = position.apply_usi("5i5e").unwrap();
+    assert_eq!(next.hand_count(Color::Black, PieceKind::Pawn), 1);
+    assert!(next.to_sfen().contains(" b P ") || next.to_sfen().contains(" w P "));
+}
+
+#[test]
+fn promotion_optional_and_forced() {
+    // Bishop entering the zone may promote or not
+    let position = Position::startpos();
+    let moves = usi_moves(&position);
+    assert!(moves.contains(&"7g7f".to_owned()));
+    // Pawn on the last rank must promote
+    let position = Position::from_sfen("8k/4P4/9/9/9/9/9/9/8K b - 1").unwrap();
+    let moves = usi_moves(&position);
+    assert!(moves.contains(&"5b5a+".to_owned()));
+    assert!(!moves.contains(&"5b5a".to_owned()));
+    // Knight reaching the last two ranks must promote
+    let position = Position::from_sfen("8k/9/4N4/9/9/9/9/9/8K b - 1").unwrap();
+    let moves = usi_moves(&position);
+    assert!(moves.contains(&"5c4a+".to_owned()));
+    assert!(!moves.contains(&"5c4a".to_owned()));
+    // Bishop move inside the zone offers both forms
+    let position = Position::from_sfen("8k/9/9/9/9/9/9/1B7/8K b - 1").unwrap();
+    let moves = usi_moves(&position);
+    assert!(moves.contains(&"8h2b+".to_owned()));
+    assert!(moves.contains(&"8h2b".to_owned()));
+}
+
+#[test]
+fn drop_bans_nifu_and_dead_squares() {
+    let position = Position::from_sfen("8k/9/9/9/9/9/2P6/9/8K b PLNG 1").unwrap();
+    let moves = usi_moves(&position);
+    // Nifu: file 7 already has a Black pawn
+    assert!(!moves.iter().any(|mv| mv.starts_with("P*7")));
+    assert!(moves.contains(&"P*6e".to_owned()));
+    // Dead squares
+    assert!(!moves.contains(&"P*5a".to_owned()));
+    assert!(!moves.contains(&"L*5a".to_owned()));
+    assert!(!moves.contains(&"N*5a".to_owned()));
+    assert!(!moves.contains(&"N*5b".to_owned()));
+    // Gold drop has no dead square
+    assert!(moves.contains(&"G*5a".to_owned()));
+}
+
+#[test]
+fn uchifuzume_pawn_drop_mate_is_illegal() {
+    // P*1b would be checkmate by pawn drop; L*1b mate is legal
+    let position = Position::from_sfen("8k/6S2/7G1/9/9/9/9/9/7R1 b PL 1").unwrap();
+    let moves = usi_moves(&position);
+    assert!(!moves.contains(&"P*1b".to_owned()));
+    assert!(moves.contains(&"L*1b".to_owned()));
+}
+
+#[test]
+fn king_safety_and_check_evasion() {
+    // Black king in check from rook on file 5; only evasions are legal
+    let position = Position::from_sfen("4r3k/9/9/9/9/9/9/9/4K4 b - 1").unwrap();
+    assert!(position.is_in_check(Color::Black));
+    let moves = usi_moves(&position);
+    assert!(moves.contains(&"5i4i".to_owned()));
+    assert!(moves.contains(&"5i6i".to_owned()));
+    assert!(!moves.contains(&"5i5h".to_owned()));
+}
+
+#[test]
+fn pinned_piece_cannot_expose_king() {
+    // Silver on file 5 shields the king from the rook
+    let position = Position::from_sfen("4r3k/9/9/9/9/9/9/4S4/4K4 b - 1").unwrap();
+    let moves = usi_moves(&position);
+    assert!(!moves.contains(&"5h4g".to_owned()));
+    assert!(moves.contains(&"5h5g".to_owned()));
+}
+
+#[test]
+fn knight_jumps_over_pieces() {
+    let position = Position::from_sfen("8k/9/9/9/4P4/4P4/4N4/9/8K b - 1").unwrap();
+    let moves = usi_moves(&position);
+    assert!(moves.contains(&"5g4e".to_owned()));
+    assert!(moves.contains(&"5g6e".to_owned()));
+}
+
+#[test]
+fn evaluation_is_antisymmetric_under_color_swap() {
+    // Startpos is symmetric; side to move flips the sign convention only
+    assert_eq!(Position::startpos().evaluate(), 0);
+    // Extra Black pawn in hand is positive for Black to move
+    let position =
+        Position::from_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b P 1")
+            .unwrap();
+    assert!(position.evaluate() > 0);
+    let position =
+        Position::from_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL w p 1")
+            .unwrap();
+    assert!(position.evaluate() > 0);
+}
+
+#[test]
+fn search_finds_mate_in_one() {
+    let position = Position::from_sfen("8k/9/7G1/9/9/9/9/9/7R1 b G 1").unwrap();
+    let result = position.search(2);
+    let best = result.best_move.expect("a mating move exists");
+    let next = position.apply(best).unwrap();
+    assert!(next.legal_moves().is_empty());
+    assert!(result.score > 900_000);
+    assert!(result.nodes > 0);
+}
+
+#[test]
+fn search_startpos_returns_legal_move() {
+    let position = Position::startpos();
+    let result = position.search(2);
+    let best = result.best_move.expect("legal move exists");
+    assert!(position.legal_moves().contains(&best));
+}

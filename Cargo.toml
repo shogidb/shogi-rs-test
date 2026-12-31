@@ -1,0 +1,30 @@
+[package]
+name = "shogi-rs-test"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shogi engine and library in Rust"
+
+[lib]
+name = "shogi_rs_test"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shogi-rs-test"
+path = "src/main.rs"
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+
+[[test]]
+name = "formal"
+path = "test/formal.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[lints.clippy]
+all = "warn"
