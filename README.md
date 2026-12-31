@@ -8,11 +8,17 @@
   forced), nifu, dead-square drop bans, uchifuzume, king safety.
 - SFEN parse and format with canonical hand order.
 - USI move parse and format; USI engine loop (`usi`, `isready`,
-  `position`, `go depth`, `quit`).
-- Static evaluation: material, hand values, advancement bonus.
-- Search: negamax alpha-beta with capture quiescence and mate scores.
-- Formal benchmark binary over a fixed suite, JSON lines output,
-  checkpoint append and resume.
+  `position`, `go depth`, `go movetime`, `quit`).
+- Static evaluation: material, hand values, advancement bonus,
+  maintained incrementally.
+- Search: iterative-deepening negamax alpha-beta, Zobrist
+  transposition table, MVV-LVA capture ordering, killer moves,
+  history heuristic, capture quiescence, mate scores, and a
+  time-limited mode that keeps the last completed iteration.
+- Formal benchmark binary over a fixed suite (initial, middlegame,
+  and mate positions), JSON lines output, checkpoint append and
+  resume. Suite provenance and recorded node counts are in
+  `docs/benchmarks.md`.
 
 ## Usage
 
@@ -38,6 +44,7 @@ of shogi and SFEN/USI notation, including initial-position perft counts
 ## Undefined
 
 Not yet decided, and not invented here: repetition and perpetual-check
-adjudication, entering-king declaration, time management, opening book,
-transposition table, parallel search, evaluation model beyond the
-hand-written baseline, and any GUI or network interface.
+adjudication, entering-king declaration, clock allocation from
+`btime`/`wtime`/`byoyomi`, opening book, parallel search, bitboard
+move generation, evaluation model beyond the hand-written baseline,
+self-play strength measurement, and any GUI or network interface.

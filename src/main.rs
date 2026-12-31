@@ -2,6 +2,7 @@
 
 use shogi_rs_test::{MATE_SCORE, Position};
 use std::io::{self, BufRead, Write};
+use std::time::Duration;
 
 // Parse position command
 fn parse_position(parts: &[&str]) -> Option<Position> {
@@ -34,7 +35,16 @@ fn parse_depth(parts: &[&str]) -> u32 {
         .find(|window| window[0] == "depth")
         .and_then(|window| window[1].parse().ok())
         .unwrap_or(3)
-        .clamp(1, 12)
+        .clamp(1, 32)
+}
+
+// Parse go movetime in milliseconds, if present
+fn parse_movetime(parts: &[&str]) -> Option<Duration> {
+    parts
+        .windows(2)
+        .find(|window| window[0] == "movetime")
+        .and_then(|window| window[1].parse::<u64>().ok())
+        .map(Duration::from_millis)
 }
 
 fn main() {
@@ -60,8 +70,16 @@ fn main() {
                 }
             }
             Some("go") => {
-                let depth = parse_depth(&parts);
-                let result = position.search(depth);
+                // Movetime bounds the search; depth caps it either way.
+                // Clock allocation from btime/wtime/byoyomi is undefined.
+                let result = match parse_movetime(&parts) {
+                    Some(limit) if parts.contains(&"depth") => {
+                        position.search_timed(parse_depth(&parts), limit)
+                    }
+                    Some(limit) => position.search_timed(32, limit),
+                    None => position.search(parse_depth(&parts)),
+                };
+                let depth = result.depth;
                 match result.best_move {
                     Some(best) => {
                         let pv: Vec<String> = result.pv.iter().map(|mv| mv.to_usi()).collect();

@@ -3,7 +3,9 @@
 //! Coordinates follow USI: files 1-9, ranks a-i (rank 1 is `a`, the far
 //! side from Black). Black (`b` in SFEN) moves toward rank 1.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::time::{Duration, Instant};
 
 // Side to move
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -165,6 +167,26 @@ impl PieceKind {
             Self::Rook => Self::Dragon,
             _ => return None,
         })
+    }
+
+    // Dense kind index for hashing and history tables
+    fn index(self) -> usize {
+        match self {
+            Self::Pawn => 0,
+            Self::Lance => 1,
+            Self::Knight => 2,
+            Self::Silver => 3,
+            Self::Gold => 4,
+            Self::Bishop => 5,
+            Self::Rook => 6,
+            Self::King => 7,
+            Self::PromPawn => 8,
+            Self::PromLance => 9,
+            Self::PromKnight => 10,
+            Self::PromSilver => 11,
+            Self::Horse => 12,
+            Self::Dragon => 13,
+        }
     }
 
     // Hand slot index, if droppable
@@ -351,13 +373,17 @@ impl std::error::Error for Error {}
 // Initial position SFEN
 pub const STARTPOS_SFEN: &str = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1";
 
-// Position: board, hands, side to move, move number
+// Position: board, hands, side to move, move number, plus incremental
+// Zobrist hash, Black-perspective evaluation, and king squares
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     board: [Option<Piece>; 81],
     hands: [[u8; 7]; 2],
     turn: Color,
     move_number: u32,
+    hash: u64,
+    eval_black: i32,
+    kings: [Option<Square>; 2],
 }
 
 impl Position {
@@ -478,12 +504,46 @@ impl Position {
         if move_number == 0 {
             return Err(invalid());
         }
-        Ok(Self {
+        let mut position = Self {
             board,
             hands,
             turn,
             move_number,
-        })
+            hash: 0,
+            eval_black: 0,
+            kings: [None, None],
+        };
+        position.hash = position.compute_hash();
+        position.eval_black = position.compute_eval_black();
+        position.kings = [
+            position.find_king(Color::Black),
+            position.find_king(Color::White),
+        ];
+        Ok(position)
+    }
+
+    // Zobrist hash of board, hands, and side to move; move number excluded
+    pub fn hash(&self) -> u64 {
+        self.hash
+    }
+
+    // Hash from scratch; incremental updates must agree
+    fn compute_hash(&self) -> u64 {
+        let mut hash = 0u64;
+        for (index, piece) in self.board.iter().enumerate() {
+            if let Some(piece) = piece {
+                hash ^= piece_key(*piece, Square::from_index(index));
+            }
+        }
+        for color in [Color::Black, Color::White] {
+            for (index, _) in HAND_KINDS.iter().enumerate() {
+                hash ^= hand_key(color, index, self.hands[color.index()][index]);
+            }
+        }
+        if self.turn == Color::White {
+            hash ^= SIDE_KEY;
+        }
+        hash
     }
 
     // SFEN format, canonical hand order
@@ -550,8 +610,8 @@ impl Position {
         out
     }
 
-    // King square of one side, if present
-    fn king_square(&self, color: Color) -> Option<Square> {
+    // King square scan, construction only
+    fn find_king(&self, color: Color) -> Option<Square> {
         self.board
             .iter()
             .position(|piece| {
@@ -562,6 +622,11 @@ impl Position {
                     })
             })
             .map(Square::from_index)
+    }
+
+    // Cached king square of one side, if present
+    fn king_square(&self, color: Color) -> Option<Square> {
+        self.kings[color.index()]
     }
 
     // Attack test on one square
@@ -698,7 +763,8 @@ impl Position {
             .collect()
     }
 
-    // Apply a move assumed pseudo-legal
+    // Apply a move assumed pseudo-legal; hash, evaluation, and king
+    // squares update incrementally
     fn apply_unchecked(&self, mv: Move) -> Self {
         let mut next = self.clone();
         if let Some(captured) = next.board[mv.to.index()].take() {
@@ -707,28 +773,53 @@ impl Position {
                 .base()
                 .hand_index()
                 .expect("king is never captured");
-            next.hands[self.turn.index()][index] += 1;
+            next.hash ^= piece_key(captured, mv.to);
+            next.eval_black -= signed_eval(captured, mv.to);
+            let slot = &mut next.hands[self.turn.index()][index];
+            next.hash ^= hand_key(self.turn, index, *slot);
+            *slot += 1;
+            next.hash ^= hand_key(self.turn, index, *slot);
+            next.eval_black += signed_hand_eval(self.turn, captured.kind.base());
         }
         match (mv.from, mv.drop) {
             (Some(from), _) => {
                 let mut piece = next.board[from.index()].take().expect("origin occupied");
+                next.hash ^= piece_key(piece, from);
+                next.eval_black -= signed_eval(piece, from);
                 if mv.promote {
                     piece.kind = piece.kind.promoted().expect("promotable piece");
                 }
+                if piece.kind == PieceKind::King {
+                    next.kings[self.turn.index()] = Some(mv.to);
+                }
+                next.hash ^= piece_key(piece, mv.to);
+                next.eval_black += signed_eval(piece, mv.to);
                 next.board[mv.to.index()] = Some(piece);
             }
             (None, Some(kind)) => {
                 let index = kind.hand_index().expect("droppable kind");
-                next.hands[self.turn.index()][index] -= 1;
-                next.board[mv.to.index()] = Some(Piece {
+                let slot = &mut next.hands[self.turn.index()][index];
+                next.hash ^= hand_key(self.turn, index, *slot);
+                *slot -= 1;
+                next.hash ^= hand_key(self.turn, index, *slot);
+                next.eval_black -= signed_hand_eval(self.turn, kind);
+                let piece = Piece {
                     color: self.turn,
                     kind,
-                });
+                };
+                next.hash ^= piece_key(piece, mv.to);
+                next.eval_black += signed_eval(piece, mv.to);
+                next.board[mv.to.index()] = Some(piece);
             }
             (None, None) => unreachable!("move has neither origin nor drop kind"),
         }
+        next.hash ^= SIDE_KEY;
         next.turn = self.turn.opposite();
         next.move_number += 1;
+        debug_assert_eq!(next.hash, next.compute_hash());
+        debug_assert_eq!(next.eval_black, next.compute_eval_black());
+        debug_assert_eq!(next.kings[0], next.find_king(Color::Black));
+        debug_assert_eq!(next.kings[1], next.find_king(Color::White));
         next
     }
 
@@ -757,112 +848,98 @@ impl Position {
             .sum()
     }
 
-    // Static evaluation, side-to-move perspective, centipawns
+    // Static evaluation, side-to-move perspective, centipawns; O(1)
+    // from the incremental Black-perspective total
     pub fn evaluate(&self) -> i32 {
+        debug_assert_eq!(self.eval_black, self.compute_eval_black());
+        match self.turn {
+            Color::Black => self.eval_black,
+            Color::White => -self.eval_black,
+        }
+    }
+
+    // Evaluation from scratch, Black perspective; incremental total
+    // must agree
+    fn compute_eval_black(&self) -> i32 {
         let mut score = 0i32;
         for (index, piece) in self.board.iter().enumerate() {
             let Some(piece) = piece else { continue };
-            let square = Square::from_index(index);
-            let progress = i32::from(match piece.color {
-                Color::Black => 9 - square.rank,
-                Color::White => square.rank - 1,
-            });
-            let advancement = match piece.kind {
-                PieceKind::Pawn => progress * 6,
-                PieceKind::Lance | PieceKind::Knight => progress * 3,
-                PieceKind::Silver | PieceKind::Gold => progress * 2,
-                _ => 0,
-            };
-            let value = piece.kind.value() + advancement;
-            match piece.color {
-                Color::Black => score += value,
-                Color::White => score -= value,
-            }
+            score += signed_eval(*piece, Square::from_index(index));
         }
         for (index, kind) in HAND_KINDS.iter().enumerate() {
             score += i32::from(self.hands[0][index]) * kind.hand_value();
             score -= i32::from(self.hands[1][index]) * kind.hand_value();
         }
-        match self.turn {
-            Color::Black => score,
-            Color::White => -score,
-        }
+        score
     }
 
-    // Fixed-depth alpha-beta search with quiescence
+    // Fixed-depth search: iterative deepening to `depth`, transposition
+    // table, killer and history ordering, capture quiescence
     pub fn search(&self, depth: u32) -> SearchResult {
-        let mut nodes = 0u64;
-        let (score, pv) = self.negamax(depth, -MATE_SCORE - 1, MATE_SCORE + 1, 0, &mut nodes);
-        SearchResult {
-            best_move: pv.first().copied(),
-            score,
-            nodes,
-            pv,
-        }
+        self.search_inner(depth, None)
     }
 
-    // Negamax core
-    fn negamax(
-        &self,
-        depth: u32,
-        mut alpha: i32,
-        beta: i32,
-        ply: u32,
-        nodes: &mut u64,
-    ) -> (i32, Vec<Move>) {
-        *nodes += 1;
-        if depth == 0 {
-            return (self.quiescence(alpha, beta, ply, nodes), Vec::new());
+    // Time-limited search: iterative deepening until the deadline,
+    // keeping the last completed iteration; always returns a legal
+    // best move when one exists
+    pub fn search_timed(&self, max_depth: u32, limit: Duration) -> SearchResult {
+        self.search_inner(max_depth, Some(Instant::now() + limit))
+    }
+
+    // Iterative deepening driver
+    fn search_inner(&self, max_depth: u32, deadline: Option<Instant>) -> SearchResult {
+        let max_depth = max_depth.min(MAX_PLY);
+        let mut searcher = Searcher::new(deadline);
+        let mut completed: Option<SearchResult> = None;
+        let first_depth = if max_depth == 0 { 0 } else { 1 };
+        for depth in first_depth..=max_depth {
+            let (score, pv) = searcher.negamax(self, depth, -MATE_SCORE - 1, MATE_SCORE + 1, 0);
+            if searcher.aborted {
+                break;
+            }
+            let result = SearchResult {
+                best_move: pv.first().copied(),
+                score,
+                nodes: searcher.nodes,
+                pv,
+                depth,
+            };
+            // Proven mate within the nominal depth cannot improve
+            let mate_ply = MATE_SCORE - score.abs();
+            completed = Some(result);
+            if score.abs() > MATE_SCORE - 1000 && mate_ply <= depth as i32 {
+                break;
+            }
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
+            }
         }
-        let mut moves = self.ordered_moves();
-        if moves.is_empty() {
-            // No legal move loses, in check or not
-            return (-MATE_SCORE + ply as i32, Vec::new());
-        }
-        let mut best_pv = Vec::new();
-        for mv in moves.drain(..) {
-            let next = self.apply_unchecked(mv);
-            let (child_score, child_pv) = next.negamax(depth - 1, -beta, -alpha, ply + 1, nodes);
-            let score = -child_score;
-            if score > alpha {
-                alpha = score;
-                best_pv = std::iter::once(mv).chain(child_pv).collect();
-                if alpha >= beta {
-                    break;
+        match completed {
+            Some(mut result) => {
+                result.nodes = searcher.nodes;
+                // TT walk can extend a PV truncated by a table cutoff
+                let walked = searcher.reconstruct_pv(self, result.depth as usize + 16);
+                if walked.first().copied() == result.best_move && walked.len() >= result.pv.len() {
+                    result.pv = walked;
+                }
+                result
+            }
+            None => {
+                // Deadline before depth 1 completed: ordered legal move
+                let moves = self.ordered_moves(&searcher, None, 0);
+                SearchResult {
+                    best_move: moves.first().copied(),
+                    score: if moves.is_empty() {
+                        -MATE_SCORE
+                    } else {
+                        self.evaluate()
+                    },
+                    nodes: searcher.nodes,
+                    pv: moves.first().copied().into_iter().collect(),
+                    depth: 0,
                 }
             }
         }
-        (alpha, best_pv)
-    }
-
-    // Capture-only quiescence
-    fn quiescence(&self, mut alpha: i32, beta: i32, ply: u32, nodes: &mut u64) -> i32 {
-        *nodes += 1;
-        let in_check = self.is_in_check(self.turn);
-        if !in_check {
-            let stand_pat = self.evaluate();
-            if stand_pat >= beta {
-                return stand_pat;
-            }
-            alpha = alpha.max(stand_pat);
-        }
-        let moves = self.ordered_moves();
-        if moves.is_empty() {
-            return -MATE_SCORE + ply as i32;
-        }
-        for mv in moves {
-            if !in_check && !self.is_capture(mv) {
-                continue;
-            }
-            let score = -self
-                .apply_unchecked(mv)
-                .quiescence(-beta, -alpha, ply + 1, nodes);
-            if score >= beta {
-                return score;
-            }
-            alpha = alpha.max(score);
-        }
-        alpha
     }
 
     // Capture test
@@ -870,14 +947,352 @@ impl Position {
         mv.from.is_some() && self.piece_at(mv.to).is_some()
     }
 
-    // Legal moves ordered by capture value, then promotion
-    fn ordered_moves(&self) -> Vec<Move> {
+    // Legal moves ordered: TT move, captures by MVV-LVA, killers,
+    // history, quiet promotions ahead of plain quiet moves
+    fn ordered_moves(&self, searcher: &Searcher, tt_move: Option<Move>, ply: u32) -> Vec<Move> {
         let mut moves = self.legal_moves();
-        moves.sort_by_key(|mv| {
-            let capture = self.piece_at(mv.to).map_or(0, |target| target.kind.value());
-            std::cmp::Reverse(capture + if mv.promote { 200 } else { 0 })
+        moves.sort_by_cached_key(|mv| {
+            std::cmp::Reverse(searcher.order_score(self, *mv, tt_move, ply))
         });
         moves
+    }
+}
+
+// Search state: transposition table, killers, history, node count,
+// optional deadline
+struct Searcher {
+    tt: Vec<Option<TtEntry>>,
+    killers: [[Option<Move>; 2]; MAX_PLY as usize],
+    history: Vec<i32>,
+    nodes: u64,
+    deadline: Option<Instant>,
+    aborted: bool,
+}
+
+// Bound kind stored in the transposition table
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bound {
+    Exact,
+    Lower,
+    Upper,
+}
+
+// Transposition table entry
+#[derive(Clone, Copy, Debug)]
+struct TtEntry {
+    key: u64,
+    depth: u32,
+    score: i32,
+    bound: Bound,
+    best: Option<Move>,
+}
+
+// Transposition table slots; index is the low hash bits
+const TT_SLOTS: usize = 1 << 16;
+
+// Maximum search ply; quiescence stops here
+const MAX_PLY: u32 = 128;
+
+impl Searcher {
+    // Fresh search state
+    fn new(deadline: Option<Instant>) -> Self {
+        Self {
+            tt: vec![None; TT_SLOTS],
+            killers: [[None; 2]; MAX_PLY as usize],
+            history: vec![0; 2 * 88 * 81 * 2],
+            nodes: 0,
+            deadline,
+            aborted: false,
+        }
+    }
+
+    // Periodic deadline check
+    fn check_deadline(&mut self) {
+        if self.nodes % 1024 == 0
+            && self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.aborted = true;
+        }
+    }
+
+    // Table probe by full key
+    fn probe(&self, hash: u64) -> Option<TtEntry> {
+        self.tt[(hash as usize) & (TT_SLOTS - 1)].filter(|entry| entry.key == hash)
+    }
+
+    // Depth-preferred table store; mate scores stored ply-relative
+    fn store(
+        &mut self,
+        hash: u64,
+        depth: u32,
+        score: i32,
+        bound: Bound,
+        best: Option<Move>,
+        ply: u32,
+    ) {
+        let slot = &mut self.tt[(hash as usize) & (TT_SLOTS - 1)];
+        if slot.is_some_and(|entry| entry.key == hash && entry.depth > depth) {
+            return;
+        }
+        *slot = Some(TtEntry {
+            key: hash,
+            depth,
+            score: score_to_tt(score, ply),
+            bound,
+            best,
+        });
+    }
+
+    // History table index for one move
+    fn history_index(color: Color, mv: Move) -> usize {
+        let origin = match (mv.from, mv.drop) {
+            (Some(from), _) => from.index(),
+            (None, Some(kind)) => 81 + kind.hand_index().expect("droppable kind"),
+            (None, None) => unreachable!("move has neither origin nor drop kind"),
+        };
+        ((color.index() * 88 + origin) * 81 + mv.to.index()) * 2 + usize::from(mv.promote)
+    }
+
+    // Move ordering score; higher searches first
+    fn order_score(&self, position: &Position, mv: Move, tt_move: Option<Move>, ply: u32) -> i32 {
+        if tt_move == Some(mv) {
+            return 30_000_000;
+        }
+        if position.is_capture(mv) {
+            let victim = position.piece_at(mv.to).expect("capture target").kind;
+            let attacker = position
+                .piece_at(mv.from.expect("capture origin"))
+                .expect("capture attacker")
+                .kind;
+            return 20_000_000 + victim.value() * 32 - attacker.value() / 32
+                + if mv.promote { 100_000 } else { 0 };
+        }
+        let killers = self.killers[(ply.min(MAX_PLY - 1)) as usize];
+        if killers[0] == Some(mv) {
+            return 19_000_000;
+        }
+        if killers[1] == Some(mv) {
+            return 18_900_000;
+        }
+        self.history[Self::history_index(position.turn, mv)].min(18_000_000)
+            + if mv.promote { 500_000 } else { 0 }
+    }
+
+    // Killer and history update on a quiet beta cutoff
+    fn record_cutoff(&mut self, position: &Position, mv: Move, depth: u32, ply: u32) {
+        if position.is_capture(mv) {
+            return;
+        }
+        let killers = &mut self.killers[(ply.min(MAX_PLY - 1)) as usize];
+        if killers[0] != Some(mv) {
+            killers[1] = killers[0];
+            killers[0] = Some(mv);
+        }
+        let index = Self::history_index(position.turn, mv);
+        self.history[index] += (depth * depth) as i32;
+    }
+
+    // Principal variation by walking table best moves
+    fn reconstruct_pv(&self, root: &Position, limit: usize) -> Vec<Move> {
+        let mut pv = Vec::new();
+        let mut position = root.clone();
+        let mut seen = HashSet::new();
+        while pv.len() < limit && seen.insert(position.hash) {
+            let Some(best) = self.probe(position.hash).and_then(|entry| entry.best) else {
+                break;
+            };
+            if !position.legal_moves().contains(&best) {
+                break;
+            }
+            pv.push(best);
+            position = position.apply_unchecked(best);
+        }
+        pv
+    }
+
+    // Negamax alpha-beta core with transposition table
+    fn negamax(
+        &mut self,
+        position: &Position,
+        depth: u32,
+        mut alpha: i32,
+        beta: i32,
+        ply: u32,
+    ) -> (i32, Vec<Move>) {
+        self.nodes += 1;
+        self.check_deadline();
+        if self.aborted {
+            return (0, Vec::new());
+        }
+        if depth == 0 {
+            return (self.quiescence(position, alpha, beta, ply), Vec::new());
+        }
+        let alpha_orig = alpha;
+        let mut tt_move = None;
+        if let Some(entry) = self.probe(position.hash) {
+            tt_move = entry.best;
+            if ply > 0 && entry.depth >= depth {
+                let score = score_from_tt(entry.score, ply);
+                let pv: Vec<Move> = entry.best.into_iter().collect();
+                match entry.bound {
+                    Bound::Exact => return (score, pv),
+                    Bound::Lower if score >= beta => return (score, pv),
+                    Bound::Upper if score <= alpha => return (score, pv),
+                    _ => {}
+                }
+            }
+        }
+        let moves = position.ordered_moves(self, tt_move, ply);
+        if moves.is_empty() {
+            // No legal move loses, in check or not
+            let score = -MATE_SCORE + ply as i32;
+            self.store(position.hash, depth, score, Bound::Exact, None, ply);
+            return (score, Vec::new());
+        }
+        let mut best_score = i32::MIN;
+        let mut best_move = None;
+        let mut best_pv = Vec::new();
+        for mv in moves {
+            let next = position.apply_unchecked(mv);
+            let (child_score, child_pv) = self.negamax(&next, depth - 1, -beta, -alpha, ply + 1);
+            if self.aborted {
+                return (0, Vec::new());
+            }
+            let score = -child_score;
+            if score > best_score {
+                best_score = score;
+                best_move = Some(mv);
+                best_pv = std::iter::once(mv).chain(child_pv).collect();
+            }
+            if score > alpha {
+                alpha = score;
+                if alpha >= beta {
+                    self.record_cutoff(position, mv, depth, ply);
+                    break;
+                }
+            }
+        }
+        let bound = if best_score <= alpha_orig {
+            Bound::Upper
+        } else if best_score >= beta {
+            Bound::Lower
+        } else {
+            Bound::Exact
+        };
+        self.store(position.hash, depth, alpha, bound, best_move, ply);
+        (alpha, best_pv)
+    }
+
+    // Capture-only quiescence; all evasions when in check
+    fn quiescence(&mut self, position: &Position, mut alpha: i32, beta: i32, ply: u32) -> i32 {
+        self.nodes += 1;
+        self.check_deadline();
+        if self.aborted {
+            return 0;
+        }
+        if ply >= MAX_PLY {
+            return position.evaluate();
+        }
+        let in_check = position.is_in_check(position.turn);
+        if !in_check {
+            let stand_pat = position.evaluate();
+            if stand_pat >= beta {
+                return stand_pat;
+            }
+            alpha = alpha.max(stand_pat);
+        }
+        let moves = position.ordered_moves(self, None, ply);
+        if moves.is_empty() {
+            return -MATE_SCORE + ply as i32;
+        }
+        for mv in moves {
+            if !in_check && !position.is_capture(mv) {
+                continue;
+            }
+            let next = position.apply_unchecked(mv);
+            let score = -self.quiescence(&next, -beta, -alpha, ply + 1);
+            if self.aborted {
+                return 0;
+            }
+            if score >= beta {
+                return score;
+            }
+            alpha = alpha.max(score);
+        }
+        alpha
+    }
+}
+
+// Mate score to ply-relative table form
+fn score_to_tt(score: i32, ply: u32) -> i32 {
+    if score > MATE_SCORE - 1000 {
+        score + ply as i32
+    } else if score < -MATE_SCORE + 1000 {
+        score - ply as i32
+    } else {
+        score
+    }
+}
+
+// Mate score from ply-relative table form
+fn score_from_tt(score: i32, ply: u32) -> i32 {
+    if score > MATE_SCORE - 1000 {
+        score - ply as i32
+    } else if score < -MATE_SCORE + 1000 {
+        score + ply as i32
+    } else {
+        score
+    }
+}
+
+// SplitMix64 finalizer; deterministic Zobrist key source
+const fn splitmix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+// Side-to-move Zobrist key, present when White moves
+const SIDE_KEY: u64 = splitmix64(0x9E37_79B9_7F4A_7C15);
+
+// Piece-square Zobrist key
+fn piece_key(piece: Piece, square: Square) -> u64 {
+    let index = ((piece.color.index() * 14 + piece.kind.index()) * 81 + square.index()) as u64;
+    splitmix64(0xA076_1D64_78BD_642F ^ index)
+}
+
+// Hand-count Zobrist key
+fn hand_key(color: Color, hand_index: usize, count: u8) -> u64 {
+    let index = ((color.index() * 7 + hand_index) * 64 + usize::from(count)) as u64;
+    splitmix64(0xE703_7ED1_A0B4_28DB ^ index)
+}
+
+// Board piece evaluation contribution, Black perspective
+fn signed_eval(piece: Piece, square: Square) -> i32 {
+    let progress = i32::from(match piece.color {
+        Color::Black => 9 - square.rank,
+        Color::White => square.rank - 1,
+    });
+    let advancement = match piece.kind {
+        PieceKind::Pawn => progress * 6,
+        PieceKind::Lance | PieceKind::Knight => progress * 3,
+        PieceKind::Silver | PieceKind::Gold => progress * 2,
+        _ => 0,
+    };
+    let value = piece.kind.value() + advancement;
+    match piece.color {
+        Color::Black => value,
+        Color::White => -value,
+    }
+}
+
+// Hand piece evaluation contribution, Black perspective
+fn signed_hand_eval(color: Color, kind: PieceKind) -> i32 {
+    match color {
+        Color::Black => kind.hand_value(),
+        Color::White => -kind.hand_value(),
     }
 }
 
@@ -891,6 +1306,8 @@ pub struct SearchResult {
     pub score: i32,
     pub nodes: u64,
     pub pv: Vec<Move>,
+    // Completed iterative-deepening depth
+    pub depth: u32,
 }
 
 // Attacked squares from one piece, ignoring blockers; allocation-free

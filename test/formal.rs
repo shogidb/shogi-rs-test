@@ -194,3 +194,75 @@ fn search_startpos_returns_legal_move() {
     let best = result.best_move.expect("legal move exists");
     assert!(position.legal_moves().contains(&best));
 }
+
+#[test]
+fn hash_is_transposition_invariant() {
+    // Same position by two move orders: same SFEN, same hash
+    let mut first = Position::startpos();
+    for mv in ["7g7f", "3c3d", "2g2f", "8c8d"] {
+        first = first.apply_usi(mv).unwrap();
+    }
+    let mut second = Position::startpos();
+    for mv in ["2g2f", "8c8d", "7g7f", "3c3d"] {
+        second = second.apply_usi(mv).unwrap();
+    }
+    assert_eq!(first.to_sfen(), second.to_sfen());
+    assert_eq!(first.hash(), second.hash());
+    // Hand pieces and side to move enter the hash
+    let with_pawn =
+        Position::from_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b P 1")
+            .unwrap();
+    assert_ne!(with_pawn.hash(), Position::startpos().hash());
+    let white_to_move =
+        Position::from_sfen("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL w - 1")
+            .unwrap();
+    assert_ne!(white_to_move.hash(), Position::startpos().hash());
+}
+
+#[test]
+fn search_finds_mate_in_three() {
+    // No mate in one; the principal variation mates in three plies
+    let position = Position::from_sfen("8k/9/6G2/9/9/9/9/9/6R2 b - 1").unwrap();
+    assert!(position.search(1).score < 900_000);
+    let result = position.search(4);
+    assert_eq!(result.score, 999_997);
+    assert_eq!(result.pv.len(), 3);
+    let mut next = position.clone();
+    for mv in &result.pv {
+        next = next.apply(*mv).unwrap();
+    }
+    assert!(next.legal_moves().is_empty());
+}
+
+#[test]
+fn search_is_deterministic_and_pv_legal() {
+    let position = Position::startpos();
+    let first = position.search(3);
+    let second = position.search(3);
+    assert_eq!(first.score, second.score);
+    assert_eq!(first.best_move, second.best_move);
+    assert_eq!(first.nodes, second.nodes);
+    assert_eq!(first.depth, 3);
+    let mut next = position.clone();
+    for mv in &first.pv {
+        next = next.apply(*mv).unwrap();
+    }
+}
+
+#[test]
+fn timed_search_returns_legal_move() {
+    use std::time::Duration;
+    let position = Position::startpos();
+    let result = position.search_timed(12, Duration::from_millis(1));
+    let best = result.best_move.expect("legal move exists");
+    assert!(position.legal_moves().contains(&best));
+}
+
+#[test]
+fn evaluation_after_capture_matches_material() {
+    // Rook captures promoted pawn: rook 1040 plus pawn in hand 115,
+    // White to move sees the negative
+    let position = Position::from_sfen("8k/9/9/9/4+p4/9/9/9/4R3K b - 1").unwrap();
+    let next = position.apply_usi("5i5e").unwrap();
+    assert_eq!(next.evaluate(), -1155);
+}
