@@ -113,10 +113,42 @@ case: the mobility term changes leaf scores and therefore
 alpha-beta cutoffs and transposition-table hits at these depths.
 That is a measured search cost, not a strength measurement.
 
+## Recorded change: king-ring defense
+
+One evaluation term added: each king scores 15 centipawns per own
+defending piece (gold, silver, or a promoted minor piece moving
+as gold) on the eight squares adjacent to the king, Black minus
+White. Attackers on the ring and pieces beyond it score nothing
+in this term. Sources are cited in the source code at the term.
+Scores and node counts are deterministic; elapsed times varied
+widely between repeated runs on the shared VM, so no
+elapsed-time claim is made from them. Playing strength is not
+measured; self-play conditions are undefined.
+
+| Case | Score before | Score after | Nodes before | Nodes after |
+| --- | ---: | ---: | ---: | ---: |
+| startpos | 4 | 4 | 14234 | 13940 |
+| opening-pawn-exchange | 2269 | 2254 | 30901 | 30987 |
+| bishop-exchange | -21 | -21 | 22572 | 22477 |
+| castle-build | 0 | 0 | 20231 | 20615 |
+| hands | 0 | 0 | 2689 | 2795 |
+| mate-in-one | 999999 | 999999 | 198 | 198 |
+| mate-in-one-white | 999999 | 999999 | 198 | 198 |
+| mate-in-three | 999997 | 999997 | 1144 | 1144 |
+| total | | | 92167 | 92354 |
+
+Mate scores are unchanged, and only `opening-pawn-exchange`
+changes score, by exactly one ring defender (15 centipawns).
+Node counts move in both directions as leaf scores change
+alpha-beta cutoffs and transposition-table hits; the total rises
+by 187 nodes. That is a measured search cost, not a strength
+measurement.
+
 ## Undefined
 
 Evaluation terms beyond the hand-written baseline plus major-piece
-mobility (piece-square tables, king safety), self-play
-strength measurement, and clock allocation from `btime`/`wtime`/
-`byoyomi` are not decided. `go movetime` is supported as a deadline;
-how a clock budget maps to a deadline is open.
+mobility and king-ring defense (piece-square tables, ring
+attackers, piece values), self-play strength measurement, and
+clock allocation from `btime`/`wtime`/`byoyomi` are not decided.
+`go movetime` is supported as a deadline; how a clock budget maps
+to a deadline is open.

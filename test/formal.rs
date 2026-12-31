@@ -334,3 +334,39 @@ fn check_detection_by_piece_kind() {
     assert!(black_in_check("8k/9/9/4p4/4K4/9/9/9/9 b - 1"));
     assert!(!black_in_check("8k/9/9/9/4K4/4p4/9/9/9 b - 1"));
 }
+
+#[test]
+fn king_ring_defense_counts_adjacent_defenders() {
+    // Expectations from the defined term: 15 centipawns per own
+    // gold, silver, or gold-moving promoted piece on a square
+    // adjacent to the king; material values gold 690, silver 640
+    // plus advancement, pawn 100, promoted pawn 690.
+    // Kings alone: no defenders, no mobility
+    let bare = Position::from_sfen("8k/9/9/9/9/9/9/9/4K4 b - 1").unwrap();
+    assert_eq!(bare.evaluate(), 0);
+    // Gold beside the king is one defender: 690 + 15
+    let one_gold = Position::from_sfen("8k/9/9/9/9/9/9/9/4KG3 b - 1").unwrap();
+    assert_eq!(one_gold.evaluate(), 705);
+    // Gold on 1i is not adjacent to the king on 5i: 690 only
+    let far_gold = Position::from_sfen("8k/9/9/9/9/9/9/9/4K3G b - 1").unwrap();
+    assert_eq!(far_gold.evaluate(), 690);
+    // Golds on both sides of the king are two defenders: 2*690 + 30
+    let two_golds = Position::from_sfen("8k/9/9/9/9/9/9/9/3GKG3 b - 1").unwrap();
+    assert_eq!(two_golds.evaluate(), 1410);
+    // Silver diagonally adjacent on 4h: 640 + advancement 2 + 15
+    let silver = Position::from_sfen("8k/9/9/9/9/9/9/5S3/4K4 b - 1").unwrap();
+    assert_eq!(silver.evaluate(), 657);
+    // Promoted pawn beside the king defends as gold: 690 + 15
+    let promoted = Position::from_sfen("8k/9/9/9/9/9/9/9/4K+P3 b - 1").unwrap();
+    assert_eq!(promoted.evaluate(), 705);
+    // A pawn beside the king is not a defender in this term: 100
+    let pawn = Position::from_sfen("8k/9/9/9/9/9/9/9/4KP3 b - 1").unwrap();
+    assert_eq!(pawn.evaluate(), 100);
+    // An enemy gold beside the king defends neither king here:
+    // White gold on 4i is worth 690 + advancement 16 to White
+    let enemy = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kg3 b - 1").unwrap();
+    assert_eq!(enemy.evaluate(), -706);
+    // Color-swapped mirror, White to move, evaluates identically
+    let mirror = Position::from_sfen("4kg3/9/9/9/9/9/9/9/8K w - 1").unwrap();
+    assert_eq!(mirror.evaluate(), one_gold.evaluate());
+}

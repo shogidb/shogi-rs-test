@@ -14,7 +14,9 @@
 - Static evaluation: material, hand values, and advancement bonus
   maintained incrementally, plus major-piece (bishop, rook, horse,
   dragon) mobility at 4 centipawns per pseudo-legal destination
-  square. Sources for the mobility term are cited in the source.
+  square and king-ring defense at 15 centipawns per own gold,
+  silver, or gold-moving promoted piece on a square adjacent to
+  the king. Sources for both terms are cited in the source.
 - Search: iterative-deepening negamax alpha-beta, Zobrist
   transposition table, MVV-LVA capture ordering, killer moves,
   history heuristic, capture quiescence, mate scores, and a
