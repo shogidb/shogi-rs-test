@@ -17,8 +17,10 @@
   square and king-ring defense at 15 centipawns per own gold,
   silver, or gold-moving promoted piece on a square adjacent to
   the king, minus 20 centipawns per enemy non-king piece on
-  those squares, and minus 10 centipawns per square adjacent
-  to the king that an enemy piece attacks (attack cover).
+  those squares, minus 10 centipawns per square adjacent
+  to the king that an enemy piece attacks (attack cover), and
+  plus 5 centipawns per square adjacent to the king that an
+  own non-king piece defends (defense cover).
   Sources for these terms are cited in the source.
 - Search: iterative-deepening negamax alpha-beta, Zobrist
   transposition table, MVV-LVA capture ordering, killer moves,

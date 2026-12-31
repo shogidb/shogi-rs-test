@@ -705,7 +705,8 @@ impl Position {
         }
     }
 
-    // Step attacker test: piece of `by` at target minus (df, dr)
+    // Step attacker test: piece of `by` at target minus (df, dr);
+    // the king counts as an attacker only when `include_king`
     fn attacked_by_step(
         &self,
         target: Square,
@@ -713,6 +714,7 @@ impl Position {
         df: i16,
         dr: i16,
         kinds: &[PieceKind],
+        include_king: bool,
     ) -> bool {
         let file = i16::from(target.file) - df;
         let rank = i16::from(target.rank) - dr;
@@ -722,13 +724,28 @@ impl Position {
         let Some(square) = Square::new(file, rank) else {
             return false;
         };
-        self.piece_at(square)
-            .is_some_and(|piece| piece.color == by && kinds.contains(&piece.kind))
+        self.piece_at(square).is_some_and(|piece| {
+            piece.color == by
+                && kinds.contains(&piece.kind)
+                && (include_king || piece.kind != PieceKind::King)
+        })
+    }
+
+    // Attack test on one square, king included as an attacker
+    fn is_attacked(&self, target: Square, by: Color) -> bool {
+        self.is_attacked_by(target, by, true)
+    }
+
+    // Defense test on one square: attacked by a non-king piece
+    // of `by`; the king defends every adjacent square, so king
+    // defense carries no information and is excluded here
+    fn is_defended(&self, target: Square, by: Color) -> bool {
+        self.is_attacked_by(target, by, false)
     }
 
     // Attack test on one square, reverse lookup from the target:
     // leaper offsets plus first-occupied piece on each slider ray
-    fn is_attacked(&self, target: Square, by: Color) -> bool {
+    fn is_attacked_by(&self, target: Square, by: Color, include_king: bool) -> bool {
         use PieceKind::{
             Bishop, Dragon, Gold, Horse, King, Knight, Lance, Pawn, PromKnight, PromLance,
             PromPawn, PromSilver, Rook, Silver,
@@ -751,14 +768,14 @@ impl Position {
         ];
         if steps
             .iter()
-            .any(|&(df, dr, kinds)| self.attacked_by_step(target, by, df, dr, kinds))
+            .any(|&(df, dr, kinds)| self.attacked_by_step(target, by, df, dr, kinds, include_king))
         {
             return true;
         }
         // Gold-like offsets: forward three, sides, straight back
         if [(-1, f), (0, f), (1, f), (-1, 0), (1, 0), (0, -f)]
             .iter()
-            .any(|&(df, dr)| self.attacked_by_step(target, by, df, dr, GOLD_LIKE))
+            .any(|&(df, dr)| self.attacked_by_step(target, by, df, dr, GOLD_LIKE, include_king))
         {
             return true;
         }
@@ -1007,7 +1024,7 @@ impl Position {
 
     // Static evaluation, side-to-move perspective, centipawns;
     // incremental material total plus major-piece mobility and
-    // king-ring defense, attack, and attack cover
+    // king-ring defense, attack, and attack and defense cover
     pub fn evaluate(&self) -> i32 {
         debug_assert_eq!(self.eval_black, self.compute_eval_black());
         let total_black = self.eval_black + self.mobility_black() + self.king_ring_black();
@@ -1103,11 +1120,11 @@ impl Position {
         count
     }
 
-    // King-ring defense, attack, and attack cover, Black
-    // perspective, centipawns. Castle formations -- gold and
-    // silver gathered around the king as its defending pieces
-    // -- as a shogi
-    // evaluation concept are treated in R. Grimbergen and
+    // King-ring defense, attack, and attack and defense cover,
+    // Black perspective, centipawns. Castle formations --
+    // gold and silver gathered around the king as its
+    // defending pieces -- as a shogi evaluation concept are
+    // treated in R. Grimbergen and
     // J. Rollason, "Board Maps and Hill-Climbing for Opening
     // and Middle Game Play in Shogi", Computers and Games 2002,
     // LNCS 2883, pp. 171-187,
@@ -1122,7 +1139,7 @@ impl Position {
     // "Threat Analysis to Reduce the Effects of the Horizon
     // Problem in Shogi",
     // https://www2.teu.ac.jp/gamelab/RESEARCH/pyiwit02.pdf
-    // The term form here is this engine's own, in three parts
+    // The term form here is this engine's own, in four parts
     // on the eight squares adjacent to each king, Black minus
     // White. Defense: KING_RING_WEIGHT centipawns per own
     // defending piece -- gold, silver, or a promoted minor
@@ -1135,13 +1152,19 @@ impl Position {
     // king included, whether the square is empty or occupied
     // by either side and however many enemy pieces attack it;
     // a defended ring square under attack scores both its
-    // defense and cover parts. This is the attack-cover count
-    // on the king's adjacent squares named in the Grimbergen
-    // sources above, restricted here to a per-square count
-    // with no weighting by attacker kind or distance, and
-    // with no matching defense-cover count. Whether an enemy
-    // piece attacks the king square itself is not tested by
-    // any part. Pieces beyond the ring and king position
+    // defense and cover parts. Defense cover: plus
+    // KING_RING_DEFENSE_COVER_WEIGHT centipawns per ring
+    // square defended by an own non-king piece, counted once
+    // per square the same way; the king itself is excluded
+    // because it defends every adjacent square, so its
+    // defense is constant -- the Grimbergen threat analysis
+    // notes the same baseline for its defense count D(Si).
+    // These are the attack-cover and defense-cover counts on
+    // the king's adjacent squares named in the Grimbergen
+    // sources above, restricted here to per-square counts
+    // with no weighting by attacker or defender kind or
+    // distance. Whether an enemy piece attacks the king
+    // square itself is not tested by any part. Pieces beyond the ring and king position
     // itself score nothing in this term. The weights are
     // hand-set constants of this engine, not values from any
     // of these sources. No code or constants are taken from
@@ -1167,6 +1190,7 @@ impl Position {
             let mut defenders = 0i32;
             let mut attackers = 0i32;
             let mut covered = 0i32;
+            let mut defended = 0i32;
             // Ring squares around the king, by board index:
             // rank step is 9, file step is -1, in SFEN scan order
             for df in -1i16..=1 {
@@ -1196,12 +1220,17 @@ impl Position {
                     if self.is_attacked(square, color.opposite()) {
                         covered += 1;
                     }
+                    // Defense cover: own non-king piece defends it
+                    if self.is_defended(square, color) {
+                        defended += 1;
+                    }
                 }
             }
             // Ring total for this king, before color sign
             let ring = defenders * KING_RING_WEIGHT
                 - attackers * KING_RING_ATTACK_WEIGHT
-                - covered * KING_RING_COVER_WEIGHT;
+                - covered * KING_RING_COVER_WEIGHT
+                + defended * KING_RING_DEFENSE_COVER_WEIGHT;
             match color {
                 Color::Black => score += ring,
                 Color::White => score -= ring,
@@ -1654,6 +1683,11 @@ const KING_RING_ATTACK_WEIGHT: i32 = 20;
 // King-ring attack-cover weight, centipawns per square adjacent
 // to the king that an enemy piece attacks; see `king_ring_black`
 const KING_RING_COVER_WEIGHT: i32 = 10;
+
+// King-ring defense-cover weight, centipawns per square adjacent
+// to the king that an own non-king piece defends; see
+// `king_ring_black`
+const KING_RING_DEFENSE_COVER_WEIGHT: i32 = 5;
 
 // Board piece evaluation contribution, Black perspective
 fn signed_eval(piece: Piece, square: Square) -> i32 {
