@@ -16,7 +16,8 @@
   dragon) mobility at 4 centipawns per pseudo-legal destination
   square and king-ring defense at 15 centipawns per own gold,
   silver, or gold-moving promoted piece on a square adjacent to
-  the king. Sources for both terms are cited in the source.
+  the king, minus 20 centipawns per enemy non-king piece on
+  those squares. Sources for these terms are cited in the source.
 - Search: iterative-deepening negamax alpha-beta, Zobrist
   transposition table, MVV-LVA capture ordering, killer moves,
   history heuristic, capture quiescence, mate scores, and a

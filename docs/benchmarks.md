@@ -144,11 +144,41 @@ alpha-beta cutoffs and transposition-table hits; the total rises
 by 187 nodes. That is a measured search cost, not a strength
 measurement.
 
+## Recorded change: king-ring attack
+
+One evaluation term added: each king loses 20 centipawns per
+enemy non-king piece on the eight squares adjacent to the king,
+the symmetric counterpart of king-ring defense on the same ring.
+Sources are cited in the source code at the term. Scores and
+node counts are deterministic; elapsed times varied widely
+between repeated runs on the shared VM, so no elapsed-time claim
+is made from them. Playing strength is not measured; self-play
+conditions are undefined.
+
+| Case | Score before | Score after | Nodes before | Nodes after |
+| --- | ---: | ---: | ---: | ---: |
+| startpos | 4 | 4 | 13940 | 13940 |
+| opening-pawn-exchange | 2254 | 2254 | 30987 | 30987 |
+| bishop-exchange | -21 | -21 | 22477 | 22485 |
+| castle-build | 0 | 0 | 20615 | 20671 |
+| hands | 0 | 0 | 2795 | 2795 |
+| mate-in-one | 999999 | 999999 | 198 | 198 |
+| mate-in-one-white | 999999 | 999999 | 198 | 198 |
+| mate-in-three | 999997 | 999997 | 1144 | 1144 |
+| total | | | 92354 | 92418 |
+
+Scores are unchanged on every case; no suite root position has
+an enemy piece on either king ring. Node counts rise by 64 in
+total on the two cases whose search trees reach ring-attacker
+leaf positions, as leaf scores change alpha-beta cutoffs and
+transposition-table hits. That is a measured search cost, not a
+strength measurement.
+
 ## Undefined
 
 Evaluation terms beyond the hand-written baseline plus major-piece
-mobility and king-ring defense (piece-square tables, ring
-attackers, piece values), self-play strength measurement, and
+mobility and king-ring defense and attack (piece-square tables,
+piece values), self-play strength measurement, and
 clock allocation from `btime`/`wtime`/`byoyomi` are not decided.
 `go movetime` is supported as a deadline; how a clock budget maps
 to a deadline is open.

@@ -362,11 +362,46 @@ fn king_ring_defense_counts_adjacent_defenders() {
     // A pawn beside the king is not a defender in this term: 100
     let pawn = Position::from_sfen("8k/9/9/9/9/9/9/9/4KP3 b - 1").unwrap();
     assert_eq!(pawn.evaluate(), 100);
-    // An enemy gold beside the king defends neither king here:
+    // An enemy gold beside the king is no defender; it is a ring
+    // attacker at 20 centipawns (see the attack test below):
     // White gold on 4i is worth 690 + advancement 16 to White
     let enemy = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kg3 b - 1").unwrap();
-    assert_eq!(enemy.evaluate(), -706);
+    assert_eq!(enemy.evaluate(), -726);
     // Color-swapped mirror, White to move, evaluates identically
     let mirror = Position::from_sfen("4kg3/9/9/9/9/9/9/9/8K w - 1").unwrap();
+    assert_eq!(mirror.evaluate(), one_gold.evaluate());
+}
+
+#[test]
+fn king_ring_attack_counts_adjacent_enemy_pieces() {
+    // Expectations from the defined term: 20 centipawns against
+    // the king per enemy non-king piece on a square adjacent to
+    // it; material values gold 690, pawn 100, plus advancement.
+    // Enemy gold beside the king on 4i: White gold is worth
+    // 690 + advancement 16, plus the 20 attack penalty
+    let one_gold = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kg3 b - 1").unwrap();
+    assert_eq!(one_gold.evaluate(), -726);
+    // Enemy golds on both sides: two attackers, 2*(690 + 16 + 20)
+    let two_golds = Position::from_sfen("8k/9/9/9/9/9/9/9/3gKg3 b - 1").unwrap();
+    assert_eq!(two_golds.evaluate(), -1452);
+    // Enemy gold on 1i is not adjacent to the king on 5i: no
+    // attack penalty, material 690 + advancement 16 only
+    let far_gold = Position::from_sfen("8k/9/9/9/9/9/9/9/4K3g b - 1").unwrap();
+    assert_eq!(far_gold.evaluate(), -706);
+    // An enemy pawn beside the king also counts as an attacker,
+    // whatever it attacks: pawn 100 + advancement 48 + 20
+    let pawn = Position::from_sfen("8k/9/9/9/9/9/9/9/4Kp3 b - 1").unwrap();
+    assert_eq!(pawn.evaluate(), -168);
+    // Defender and attacker on the same ring net out: Black gold
+    // 690 + defense 15, White gold 690 + advancement 16 and the
+    // 20 attack penalty
+    let both = Position::from_sfen("8k/9/9/9/9/9/9/9/3GKg3 b - 1").unwrap();
+    assert_eq!(both.evaluate(), -21);
+    // The enemy king on the ring is not an attacker in this term
+    let kings = Position::from_sfen("9/9/9/9/9/9/9/9/4Kk3 b - 1").unwrap();
+    assert_eq!(kings.evaluate(), 0);
+    // Color-swapped mirror, White to move, evaluates identically:
+    // Black gold on 4a attacks the White king on 5a
+    let mirror = Position::from_sfen("4kG3/9/9/9/9/9/9/9/8K w - 1").unwrap();
     assert_eq!(mirror.evaluate(), one_gold.evaluate());
 }

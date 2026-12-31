@@ -1007,7 +1007,7 @@ impl Position {
 
     // Static evaluation, side-to-move perspective, centipawns;
     // incremental material total plus major-piece mobility and
-    // king-ring defense
+    // king-ring defense and attack
     pub fn evaluate(&self) -> i32 {
         debug_assert_eq!(self.eval_black, self.compute_eval_black());
         let total_black = self.eval_black + self.mobility_black() + self.king_ring_black();
@@ -1100,25 +1100,38 @@ impl Position {
         count
     }
 
-    // King-ring defense, Black perspective, centipawns. Castle
-    // formations -- gold and silver gathered around the king as
-    // its defending pieces -- as a shogi evaluation concept are
-    // treated in R. Grimbergen and J. Rollason, "Board Maps and
-    // Hill-Climbing for Opening and Middle Game Play in Shogi",
-    // Computers and Games 2002, LNCS 2883, pp. 171-187,
+    // King-ring defense and attack, Black perspective,
+    // centipawns. Castle formations -- gold and silver gathered
+    // around the king as its defending pieces -- as a shogi
+    // evaluation concept are treated in R. Grimbergen and
+    // J. Rollason, "Board Maps and Hill-Climbing for Opening
+    // and Middle Game Play in Shogi", Computers and Games 2002,
+    // LNCS 2883, pp. 171-187,
     // https://doi.org/10.1007/978-3-540-40031-8_12
-    // Defense cover on the squares around the king is named as
-    // an evaluation feature in R. Grimbergen, "18th CSA
-    // Computer Shogi Championships", 2008,
+    // The balance of attack cover and defense cover on the
+    // squares around the king is named as an evaluation feature
+    // in R. Grimbergen, "18th CSA Computer Shogi Championships",
+    // 2008,
     // https://www2.teu.ac.jp/gamelab/shogi/CSA2008/18csa.html
+    // Attack and defense counts on the eight squares adjacent
+    // to the king also define the king threats in R. Grimbergen,
+    // "Threat Analysis to Reduce the Effects of the Horizon
+    // Problem in Shogi",
+    // https://www2.teu.ac.jp/gamelab/RESEARCH/pyiwit02.pdf
     // The term form here is this engine's own: each king scores
     // KING_RING_WEIGHT centipawns per own defending piece --
     // gold, silver, or a promoted minor piece moving as gold --
-    // on the eight squares adjacent to the king, Black minus
-    // White. Attackers on the ring, pieces beyond the ring, and
-    // king position itself score nothing in this term. The
-    // weight is a hand-set constant of this engine, not a value
-    // from either source. No code or constants are taken from
+    // on the eight squares adjacent to the king, and loses
+    // KING_RING_ATTACK_WEIGHT centipawns per enemy non-king
+    // piece on those squares, Black minus White. The attacker
+    // part is the symmetric counterpart of the defense part on
+    // the same ring; it counts enemy pieces standing on the
+    // ring, not pieces attacking ring squares, and whether the
+    // enemy piece attacks the king square itself is not tested.
+    // Pieces beyond the ring and king position itself score
+    // nothing in this term. The weights are hand-set constants
+    // of this engine, not values from any of these sources. No
+    // code or constants are taken from
     // any existing engine.
     fn king_ring_black(&self) -> i32 {
         // Defending piece test: gold, silver, gold-moving promoted
@@ -1139,6 +1152,7 @@ impl Position {
                 continue;
             };
             let mut defenders = 0i32;
+            let mut attackers = 0i32;
             // Ring squares around the king
             for df in -1i16..=1 {
                 for dr in -1i16..=1 {
@@ -1154,24 +1168,31 @@ impl Position {
                     let Some(square) = Square::new(file, rank) else {
                         continue;
                     };
-                    if self
-                        .piece_at(square)
-                        .is_some_and(|piece| piece.color == color && is_defender(piece.kind))
-                    {
-                        defenders += 1;
+                    match self.piece_at(square) {
+                        // Own defending piece on the ring
+                        Some(piece) if piece.color == color && is_defender(piece.kind) => {
+                            defenders += 1;
+                        }
+                        // Enemy non-king piece on the ring
+                        Some(piece) if piece.color != color && piece.kind != PieceKind::King => {
+                            attackers += 1;
+                        }
+                        _ => {}
                     }
                 }
             }
+            // Ring total for this king, before color sign
+            let ring = defenders * KING_RING_WEIGHT - attackers * KING_RING_ATTACK_WEIGHT;
             match color {
-                Color::Black => score += defenders * KING_RING_WEIGHT,
-                Color::White => score -= defenders * KING_RING_WEIGHT,
+                Color::Black => score += ring,
+                Color::White => score -= ring,
             }
         }
         score
     }
 
     // Material evaluation from scratch, Black perspective, mobility
-    // and king-ring defense excluded; incremental total must agree
+    // and king-ring terms excluded; incremental total must agree
     fn compute_eval_black(&self) -> i32 {
         let mut score = 0i32;
         for (index, piece) in self.board.iter().enumerate() {
@@ -1606,6 +1627,10 @@ const MOBILITY_WEIGHT: i32 = 4;
 // square adjacent to the king; see `king_ring_black` for the term
 // definition and its source
 const KING_RING_WEIGHT: i32 = 15;
+
+// King-ring attack weight, centipawns per enemy non-king piece on
+// a square adjacent to the king; see `king_ring_black`
+const KING_RING_ATTACK_WEIGHT: i32 = 20;
 
 // Board piece evaluation contribution, Black perspective
 fn signed_eval(piece: Piece, square: Square) -> i32 {
