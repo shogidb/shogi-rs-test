@@ -1,16 +1,16 @@
 [package]
-name = "shogi-rs-test"
+name = "shogigod"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "Shogi engine and library in Rust"
 
 [lib]
-name = "shogi_rs_test"
+name = "shogigod"
 path = "src/lib.rs"
 
 [[bin]]
-name = "shogi-rs-test"
+name = "shogigod"
 path = "src/main.rs"
 
 [[bin]]

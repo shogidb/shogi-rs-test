@@ -1,6 +1,6 @@
 // Formal tests: expectations from shogi rules and SFEN/USI notation
 
-use shogi_rs_test::{Color, Move, PieceKind, Position, STARTPOS_SFEN};
+use shogigod::{Color, Move, PieceKind, Position, STARTPOS_SFEN};
 
 // Legal move USI list
 fn usi_moves(position: &Position) -> Vec<String> {

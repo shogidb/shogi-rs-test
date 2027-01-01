@@ -1,6 +1,6 @@
 // USI engine entry point
 
-use shogi_rs_test::{MATE_SCORE, Position};
+use shogigod::{MATE_SCORE, Position};
 use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ fn main() {
         let parts: Vec<&str> = line.split_whitespace().collect();
         match parts.first().copied() {
             Some("usi") => {
-                let _ = writeln!(stdout, "id name shogi-rs-test");
+                let _ = writeln!(stdout, "id name shogigod");
                 let _ = writeln!(stdout, "id author shogigod");
                 let _ = writeln!(stdout, "usiok");
             }

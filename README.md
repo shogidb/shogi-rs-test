@@ -1,4 +1,4 @@
-# shogi-rs-test
+# shogigod
 
 [WIP] Shogi engine and library in Rust.
 

@@ -1,6 +1,6 @@
 // Formal benchmark: fixed suite, JSON lines, checkpoint resume
 
-use shogi_rs_test::Position;
+use shogigod::Position;
 use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
