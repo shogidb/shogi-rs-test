@@ -50,19 +50,19 @@ const CASES: &[Case] = &[
     },
     Case {
         id: "mate-in-one",
-        sfen: "8k/9/7G1/9/9/9/9/9/7R1 b G 1",
+        sfen: "8k/9/7G1/9/9/9/9/9/K6R1 b G 1",
         perft_depth: 2,
         search_depth: 3,
     },
     Case {
         id: "mate-in-one-white",
-        sfen: "7r1/9/9/9/9/9/7g1/9/8K w g 1",
+        sfen: "k6r1/9/9/9/9/9/7g1/9/8K w g 1",
         perft_depth: 2,
         search_depth: 3,
     },
     Case {
         id: "mate-in-three",
-        sfen: "8k/9/6G2/9/9/9/9/9/6R2 b - 1",
+        sfen: "8k/9/6G2/9/9/9/9/9/K5R2 b - 1",
         perft_depth: 2,
         search_depth: 4,
     },

@@ -4,7 +4,7 @@ use shogigod::Position;
 
 #[test]
 fn search_finds_mate_in_one() {
-    let position = Position::from_sfen("8k/9/7G1/9/9/9/9/9/7R1 b G 1").unwrap();
+    let position = Position::from_sfen("8k/9/7G1/9/9/9/9/9/K6R1 b G 1").unwrap();
     let result = position.search(2);
     let best = result.best_move.expect("a mating move exists");
     let next = position.apply(best).unwrap();
@@ -24,7 +24,7 @@ fn search_startpos_returns_legal_move() {
 #[test]
 fn search_finds_mate_in_three() {
     // No mate in one; the principal variation mates in three plies
-    let position = Position::from_sfen("8k/9/6G2/9/9/9/9/9/6R2 b - 1").unwrap();
+    let position = Position::from_sfen("8k/9/6G2/9/9/9/9/9/K5R2 b - 1").unwrap();
     assert!(position.search(1).score < 900_000);
     let result = position.search(4);
     assert_eq!(result.score, 999_997);

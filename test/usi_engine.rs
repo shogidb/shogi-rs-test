@@ -38,7 +38,7 @@ fn go_depth_returns_legal_bestmove_from_position_history() {
 #[test]
 fn go_movetime_returns_legal_bestmove_from_sfen() {
     let mut engine = UsiEngine::new();
-    let sfen = "8k/9/7G1/9/9/9/9/9/7R1 b G 1";
+    let sfen = "8k/9/7G1/9/9/9/9/9/K6R1 b G 1";
     assert!(
         engine
             .handle_line(&format!("position sfen {sfen} moves"))

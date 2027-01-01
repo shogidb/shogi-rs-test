@@ -47,7 +47,7 @@ fn drop_bans_nifu_and_dead_squares() {
 #[test]
 fn uchifuzume_pawn_drop_mate_is_illegal() {
     // P*1b would be checkmate by pawn drop; L*1b mate is legal
-    let position = Position::from_sfen("8k/6S2/7G1/9/9/9/9/9/7R1 b PL 1").unwrap();
+    let position = Position::from_sfen("8k/6S2/7G1/9/9/9/9/9/K6R1 b PL 1").unwrap();
     let moves = usi_moves(&position);
     assert!(!moves.contains(&"P*1b".to_owned()));
     assert!(moves.contains(&"L*1b".to_owned()));
@@ -92,9 +92,9 @@ fn check_detection_by_piece_kind() {
     assert!(black_in_check("4l3k/9/9/9/9/9/9/9/4K4 b - 1"));
     assert!(!black_in_check("4l3k/9/9/9/4P4/9/9/9/4K4 b - 1"));
     // Black lance checks only toward rank 1
-    let lance = Position::from_sfen("4k4/9/9/9/9/9/9/9/4L4 b - 1").unwrap();
+    let lance = Position::from_sfen("4k4/9/9/9/9/9/9/9/K3L4 b - 1").unwrap();
     assert!(lance.is_in_check(Color::White));
-    let lance = Position::from_sfen("4L4/9/9/9/9/9/9/9/4k4 b - 1").unwrap();
+    let lance = Position::from_sfen("K3L4/9/9/9/9/9/9/9/4k4 b - 1").unwrap();
     assert!(!lance.is_in_check(Color::White));
     // Horse: orthogonal step and diagonal slide, no orthogonal slide
     assert!(black_in_check("8k/9/9/4+b4/4K4/9/9/9/9 b - 1"));

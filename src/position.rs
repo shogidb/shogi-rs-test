@@ -7,6 +7,52 @@ use crate::types::{
 };
 use crate::zobrist::{SIDE_KEY, hand_key, piece_key};
 
+// Piece-set legality of a parsed position: exactly one king per
+// side, and board plus hand counts within the set per base kind.
+fn validate_piece_set(position: &Position) -> Option<Error> {
+    for color in [Color::Black, Color::White] {
+        if position.kings[color.index()].is_none() {
+            return Some(Error::InvalidSfen("missing king".to_owned()));
+        }
+    }
+    let mut kings = [0u32; 2];
+    let mut counts = [[0u32; 14]; 2];
+    for piece in position.board.iter().flatten() {
+        counts[piece.color.index()][piece.kind.index()] += 1;
+    }
+    for color in [Color::Black, Color::White] {
+        kings[color.index()] += counts[color.index()][PieceKind::King.index()];
+        for kind in HAND_KINDS {
+            let hand =
+                position.hands[color.index()][kind.hand_index().expect("droppable kind")] as u32;
+            counts[color.index()][kind.index()] += hand;
+        }
+    }
+    if kings[0] != 1 || kings[1] != 1 {
+        return Some(Error::InvalidSfen(
+            "kings must appear exactly once per side".to_owned(),
+        ));
+    }
+    let limits: [(PieceKind, u32); 7] = [
+        (PieceKind::Pawn, 18),
+        (PieceKind::Lance, 4),
+        (PieceKind::Knight, 4),
+        (PieceKind::Silver, 4),
+        (PieceKind::Gold, 4),
+        (PieceKind::Bishop, 2),
+        (PieceKind::Rook, 2),
+    ];
+    for (kind, limit) in limits {
+        if counts[0][kind.index()] > limit || counts[1][kind.index()] > limit {
+            return Some(Error::InvalidSfen(format!(
+                "more than {limit} {} pieces",
+                kind.letter()
+            )));
+        }
+    }
+    None
+}
+
 // Position: board, hands, side to move, move number, plus incremental
 // Zobrist hash, Black-perspective evaluation, king squares, and u128
 // bitboards (occupied, per-color, unpromoted pawns for nifu,
@@ -169,6 +215,9 @@ impl Position {
             position.find_king(Color::Black),
             position.find_king(Color::White),
         ];
+        if let Some(error) = validate_piece_set(&position) {
+            return Err(error);
+        }
         Ok(position)
     }
 

@@ -8,6 +8,12 @@
   forced), nifu, dead-square drop bans, uchifuzume, king safety.
   Mailbox board with incrementally maintained `u128` bitboards;
   attack tests look outward from the target square.
+- Game rules: piece-set validation on SFEN input (one king per side,
+  counts within the set), fourfold-repetition draw with
+  perpetual-check loss, entering-king declaration (the 27-point rule
+  and the official 31-point declaration), and repetition-aware
+  search that scores recurring positions as draws and keeps those
+  path-dependent scores out of the transposition table.
 - SFEN parse and format with canonical hand order.
 - USI move parse and format; USI engine loop (`usi`, `isready`,
   `position`, `go depth`, `go movetime`, `quit`).
@@ -69,8 +75,7 @@ of shogi and SFEN/USI notation, including initial-position perft counts
 
 ## Undefined
 
-Not yet decided, and not invented here: repetition and perpetual-check
-adjudication, entering-king declaration, clock allocation from
+Not yet decided, and not invented here: clock allocation from
 `btime`/`wtime`/`byoyomi`, opening book, parallel search,
-evaluation model beyond the hand-written baseline,
-and any GUI or network interface.
+make/unmake move application, evaluation model beyond the
+hand-written baseline, and any GUI or network interface.

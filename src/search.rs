@@ -49,20 +49,38 @@ impl Position {
     // Fixed-depth search: iterative deepening to `depth`, transposition
     // table, killer and history ordering, capture quiescence
     pub fn search(&self, depth: u32) -> SearchResult {
-        self.search_inner(depth, None)
+        self.search_inner(depth, None, &[])
     }
 
     // Time-limited search: iterative deepening until the deadline,
     // keeping the last completed iteration; always returns a legal
     // best move when one exists
     pub fn search_timed(&self, max_depth: u32, limit: Duration) -> SearchResult {
-        self.search_inner(max_depth, Some(Instant::now() + limit))
+        self.search_inner(max_depth, Some(Instant::now() + limit), &[])
+    }
+
+    // Time-limited search aware of the game history before the root:
+    // a move repeating any earlier game position scores as a
+    // repetition draw.
+    pub fn search_timed_history(
+        &self,
+        max_depth: u32,
+        limit: Duration,
+        history: &[u64],
+    ) -> SearchResult {
+        self.search_inner(max_depth, Some(Instant::now() + limit), history)
     }
 
     // Iterative deepening driver
-    fn search_inner(&self, max_depth: u32, deadline: Option<Instant>) -> SearchResult {
+    fn search_inner(
+        &self,
+        max_depth: u32,
+        deadline: Option<Instant>,
+        game_history: &[u64],
+    ) -> SearchResult {
         let max_depth = max_depth.min(MAX_PLY);
-        let mut searcher = Searcher::new(deadline);
+        let game_hashes: std::collections::HashSet<u64> = game_history.iter().copied().collect();
+        let mut searcher = Searcher::new(deadline, game_hashes);
         let mut completed: Option<SearchResult> = None;
         let first_depth = if max_depth == 0 { 0 } else { 1 };
         for depth in first_depth..=max_depth {
@@ -145,11 +163,19 @@ struct Searcher {
     nodes: u64,
     deadline: Option<Instant>,
     aborted: bool,
+    // True while the subtree under evaluation contained a
+    // repetition-draw score; such path-dependent values stay out of
+    // the transposition table.
+    repetition_seen: bool,
+    // Game hashes before the root plus the current search path; a
+    // position recurring on either is a draw by repetition.
+    seen: Vec<u64>,
+    game_hashes: std::collections::HashSet<u64>,
 }
 
 impl Searcher {
     // Fresh search state
-    fn new(deadline: Option<Instant>) -> Self {
+    fn new(deadline: Option<Instant>, game_hashes: std::collections::HashSet<u64>) -> Self {
         Self {
             tt: vec![None; TT_SLOTS],
             killers: [[None; 2]; MAX_PLY as usize],
@@ -157,6 +183,9 @@ impl Searcher {
             nodes: 0,
             deadline,
             aborted: false,
+            repetition_seen: false,
+            seen: Vec::new(),
+            game_hashes,
         }
     }
 
@@ -280,6 +309,17 @@ impl Searcher {
         if self.aborted {
             return (0, Vec::new());
         }
+        // Repetition: a position recurring on the game path or the
+        // search path scores as a draw. The root position is exempt
+        // (it is the position itself); its hash is still on `seen`
+        // for the children. Repetition-draw scores are path-dependent
+        // and are never stored in the transposition table.
+        if ply > 0
+            && (self.seen.contains(&position.hash()) || self.game_hashes.contains(&position.hash()))
+        {
+            self.repetition_seen = true;
+            return (0, Vec::new());
+        }
         if depth == 0 {
             return (self.quiescence(position, alpha, beta, ply), Vec::new());
         }
@@ -305,6 +345,11 @@ impl Searcher {
             self.store(position.hash(), depth, score, Bound::Exact, None, ply);
             return (score, Vec::new());
         }
+        // Track the search path; repetition-draw scores from the
+        // subtree keep this node out of the table.
+        self.seen.push(position.hash());
+        let repetition_before = self.repetition_seen;
+        self.repetition_seen = false;
         let mut best_score = i32::MIN;
         let mut best_move = None;
         let mut best_pv = Vec::new();
@@ -328,6 +373,9 @@ impl Searcher {
                 }
             }
         }
+        self.seen.pop();
+        let repetition_in_subtree = self.repetition_seen;
+        self.repetition_seen = repetition_before || repetition_in_subtree;
         let bound = if best_score <= alpha_orig {
             Bound::Upper
         } else if best_score >= beta {
@@ -335,7 +383,9 @@ impl Searcher {
         } else {
             Bound::Exact
         };
-        self.store(position.hash(), depth, alpha, bound, best_move, ply);
+        if !repetition_in_subtree {
+            self.store(position.hash(), depth, alpha, bound, best_move, ply);
+        }
         (alpha, best_pv)
     }
 

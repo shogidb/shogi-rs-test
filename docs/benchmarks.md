@@ -8,9 +8,10 @@ deterministic and are the regression signal; elapsed time and nps
 depend on the machine.
 
 Machine note: the suite runs in well under a second of search on the
-2027-01-02 Apple Silicon Mac (total 141.9 ms of search over 92032
-suite nodes, nps 0.42M-3.6M by case), matching the recorded suite
-node totals exactly.
+2027-01-02 Apple Silicon Mac (total 105-142 ms of search over 92229
+suite nodes, nps 0.42M-3.6M by case). The 92229 total includes the
+mate suite cases, which now carry both kings (see the game-rules
+change below).
 
 ## Suite provenance
 
@@ -308,12 +309,62 @@ build as candidate and opponent, seed 1, defaults otherwise):
   play shifts ply counts against the sequential run, as expected
   under CPU contention.
 
+## Recorded change: game rules and repetition-aware search
+
+Four rule systems added, specified from the rules of shogi and
+mirroring the companion TypeScript implementation (`shogi-js-test`,
+same repository family):
+
+- Piece-set validation on SFEN input: exactly one king per side and
+  board-plus-hand counts within the set per base kind. The mate
+  suite cases had been built without the mating side's king and are
+  fixed to carry it; their scores are unchanged and their node
+  counts move (`mate-in-one` 198 to 200, `mate-in-one-white` 198 to
+  200, `mate-in-three` 1071 to 1265), lifting the suite total from
+  92032 to 92229 nodes.
+- Repetition adjudication at game level (`GameHistory`): a position
+  recurring four times is a draw, unless exactly one side checked on
+  all of its cycle moves, which loses for that side (perpetual
+  check); both sides checking is a mutual-perpetual draw.
+- Entering-king declaration: camp-plus-hand points (rook and bishop
+  5, others 1, king excluded), the 27-point rule (Black 28, White
+  27, king in camp, ten camp pieces, not in check), and the official
+  declaration (31+ wins, 24-30 draws, any unmet condition loses,
+  500-move bound).
+- Repetition-aware search: the searcher carries the game hashes and
+  the search path; a move recurring on either scores as a draw, and
+  path-dependent draw scores stay out of the transposition table.
+  `castle-build` loses one node (19665 to 19664) to a leaf that now
+  scores as a search-path repetition; every other non-mate case is
+  node-identical. The USI engine tracks its game history and
+  searches with it, and the strength match adjudicates repetition
+  and perpetual check instead of playing to the ply cap.
+
+| Case | Score | Nodes before | Nodes after |
+| --- | ---: | ---: | ---: |
+| startpos | 4 | 14349 | 14349 |
+| opening-pawn-exchange | 2249 | 31162 | 31162 |
+| bishop-exchange | -16 | 22762 | 22762 |
+| castle-build | 0 | 19665 | 19664 |
+| hands | 0 | 2627 | 2627 |
+| mate-in-one | 999999 | 198 | 200 |
+| mate-in-one-white | 999999 | 198 | 200 |
+| mate-in-three | 999997 | 1071 | 1265 |
+| total | | 92032 | 92229 |
+
+Strength validation re-run under the new adjudication (Apple Silicon
+Mac, 2027-01-02, same build both sides, seed 1, 4 workers): candidate
+100 ms vs opponent 10 ms, 24 games: 23-1, score rate 0.958, Elo +545,
+no draws, elapsed 28 s. Earlier recorded runs predate repetition
+adjudication and the parallel workers.
+
 ## Undefined
 
 Evaluation terms beyond the hand-written baseline plus major-piece
 mobility and king-ring defense, attack, and attack and defense
 cover (piece-square tables, piece values), clock allocation from
-`btime`/`wtime`/`byoyomi`, and a parameter-tuning framework for the
-evaluation constants are not decided.
+`btime`/`wtime`/`byoyomi`, a parameter-tuning framework for the
+evaluation constants, and make/unmake move application (positions
+still clone per node) are not decided.
 `go movetime` is supported as a deadline; how a clock budget maps
 to a deadline is open.

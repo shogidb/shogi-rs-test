@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use shogigod::Position;
+use shogigod::rules::{GameHistory, RepetitionOutcome};
 use shogigod::strength::{
     MatchConfig, Sprt, SprtDecision, candidate_color, draw_model_elo, elo_diff, opening_moves,
     score_rate,
@@ -379,6 +380,9 @@ fn recorded_result(line: &str) -> Option<(usize, Outcome, u32)> {
 }
 
 // One game: harness-driven random opening, then both engines search.
+// Repetition and perpetual check are adjudicated by the rules module;
+// the engines themselves avoid repetitions through their own
+// history-aware search.
 fn play_game(
     config: &MatchConfig,
     candidate: &str,
@@ -387,9 +391,11 @@ fn play_game(
 ) -> (Outcome, u32) {
     let opening = opening_moves(config, game_index);
     let mut position = Position::startpos();
+    let mut game = GameHistory::new(&position);
     let mut history = String::new();
     for mv in &opening {
         append_move(&mut history, &mut position, mv.to_usi());
+        game.push(&position);
     }
     let mut candidate_engine = Engine::spawn(candidate);
     let mut opponent_engine = Engine::spawn(opponent);
@@ -397,6 +403,18 @@ fn play_game(
     let outcome = loop {
         if plies >= config.max_plies {
             break (Outcome::Draw, "ply-cap");
+        }
+        match game.repetition_outcome() {
+            RepetitionOutcome::PerpetualLoss { loser, .. } => {
+                let candidate_loses = loser == candidate_color(game_index);
+                break if candidate_loses {
+                    (Outcome::OpponentWin, "perpetual")
+                } else {
+                    (Outcome::CandidateWin, "perpetual")
+                };
+            }
+            RepetitionOutcome::Draw { .. } => break (Outcome::Draw, "repetition"),
+            RepetitionOutcome::None { .. } => {}
         }
         let is_candidate = candidate_color(game_index) == position.turn();
         let token = if is_candidate {
@@ -421,6 +439,7 @@ fn play_game(
         history.push(' ');
         history.push_str(&token);
         position = next;
+        game.push(&position);
         plies += 1;
         if position.legal_moves().is_empty() {
             break if is_candidate {

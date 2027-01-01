@@ -8,6 +8,7 @@ mod clock;
 mod eval;
 mod moves;
 mod position;
+pub mod rules;
 mod search;
 pub mod strength;
 mod types;
