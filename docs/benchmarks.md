@@ -7,6 +7,11 @@ elapsed time, and nodes per second. Scores and node counts are
 deterministic and are the regression signal; elapsed time and nps
 depend on the machine.
 
+Machine note: the suite runs in well under a second of search on the
+2027-01-02 Apple Silicon Mac (total 141.9 ms of search over 92032
+suite nodes, nps 0.42M-3.6M by case), matching the recorded suite
+node totals exactly.
+
 ## Suite provenance
 
 Middlegame cases are reached from the initial position by legal move
@@ -251,12 +256,64 @@ as leaf scores change alpha-beta cutoffs and
 transposition-table hits; the total falls by 724 nodes. That
 is a measured search cost, not a strength measurement.
 
+## Self-play strength
+
+The formal strength benchmark is `cargo run --release --bin
+strength`: a USI match between two engine binaries, one JSON line
+per game plus a summary line, checkpoint append and resume with
+`--checkpoint <path>`. Defaults: 24 games in color-swapped pairs,
+100 ms movetime per side (`--opponent-movetime-ms` to differ),
+200-ply draw adjudication, and 8 deterministic random legal opening
+plies per game (`--seed`), so repeated runs with one seed replay the
+same openings. The candidate is the engine binary built beside the
+benchmark; `--opponent <path>` takes any USI engine binary, and
+`scripts/strength.sh <sha> [games] [movetime-ms]` builds a pinned
+past commit as the opponent.
+
+The score rate maps to Elo two ways: the plain logistic estimate
+(`elo_diff`, ±800 caps) and the draw-model estimate (`bayes_elo`,
+win/loss odds at the empirical draw ratio, the BayesElo form).
+`--workers N` (default 4) plays games concurrently; wall-clock
+movetime under CPU contention shifts both engines equally, so
+recorded cross-version runs that compare node-exact play use
+`--workers 1`. `--sprt elo0 elo1 alpha beta` runs a Wald sequential
+probability ratio test between H0: elo0 and H1: elo1 and stops
+dispatching games once the log-likelihood ratio crosses a bound;
+in-flight games still finish and count. The protocol follows public
+engine-testing practice. Sources: Elo rating system,
+https://en.wikipedia.org/wiki/Elo_rating_system ; engine testing,
+opening randomization, and adjudication,
+https://www.chessprogramming.org/Engine_Testing ; SPRT,
+https://www.chessprogramming.org/SPRT ; draw-model Elo,
+R. Coulom, "BayesElo",
+https://remi.coulom.free.fr/Bayesian-Elo/Bayesian-Elo.pdf .
+
+Strength runs are expensive by design (minutes, not seconds); a
+strength claim records the full summary line, the opponent identity,
+and both movetimes.
+
+Recorded harness validation (Apple Silicon Mac, 2027-01-02, same
+build as candidate and opponent, seed 1, defaults otherwise):
+
+- Candidate 100 ms vs opponent 10 ms, sequential, 24 games: 22-2,
+  score rate 0.917, Elo +417, no draws, elapsed 107 s. The harness
+  separates a ten-times time difference decisively.
+- Candidate 100 ms vs opponent 100 ms, sequential, 12 games (smoke
+  check only): 4-8, score rate 0.333, Elo -120. Twelve games carry
+  roughly ±0.28 score-rate noise at one standard deviation, so a
+  symmetric claim needs SPRT or many more games.
+- SPRT 0/100 at alpha 0.05 beta 0.10, candidate 100 ms vs opponent
+  10 ms, 4 workers, stopped at 16 games: 16-0, LLR 3.95 above the
+  2.89 upper bound, accept-h1, elapsed 19.8 s. Parallel wall-clock
+  play shifts ply counts against the sequential run, as expected
+  under CPU contention.
+
 ## Undefined
 
 Evaluation terms beyond the hand-written baseline plus major-piece
 mobility and king-ring defense, attack, and attack and defense
-cover (piece-square tables, piece values), self-play strength
-measurement, and
-clock allocation from `btime`/`wtime`/`byoyomi` are not decided.
+cover (piece-square tables, piece values), clock allocation from
+`btime`/`wtime`/`byoyomi`, and a parameter-tuning framework for the
+evaluation constants are not decided.
 `go movetime` is supported as a deadline; how a clock budget maps
 to a deadline is open.

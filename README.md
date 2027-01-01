@@ -30,6 +30,13 @@
   and mate positions), JSON lines output, checkpoint append and
   resume. Suite provenance and recorded node counts are in
   `docs/benchmarks.md`.
+- Self-play strength benchmark: a USI match against any engine
+  binary (a pinned past commit via `scripts/strength.sh`), with
+  random legal openings, color-swapped pairs, ply-cap draw
+  adjudication, parallel workers, SPRT early stopping, and the
+  logistic and draw-model Elo estimates of the score rate; JSON
+  lines output with checkpoint resume. The protocol and recorded
+  matches are in `docs/benchmarks.md`.
 - Browser USI package: `wasm32-unknown-unknown` build with
   `wasm-bindgen --target web`. `WasmEngine::command` takes one USI
   command line and returns response lines joined by `\n`; the wall
@@ -41,6 +48,8 @@
 cargo run --release            # USI engine on stdin/stdout
 cargo run --release --bin bench
 cargo run --release --bin bench -- --checkpoint bench.checkpoint.jsonl
+cargo run --release --bin strength -- --opponent <usi-binary>
+scripts/strength.sh <baseline-sha>   # current build vs a past commit
 ./scripts/build-wasm.sh     # wasm-bindgen CLI 0.2.132 -> out/wasm/
 ```
 
@@ -64,4 +73,4 @@ Not yet decided, and not invented here: repetition and perpetual-check
 adjudication, entering-king declaration, clock allocation from
 `btime`/`wtime`/`byoyomi`, opening book, parallel search,
 evaluation model beyond the hand-written baseline,
-self-play strength measurement, and any GUI or network interface.
+and any GUI or network interface.

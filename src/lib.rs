@@ -9,6 +9,7 @@ mod eval;
 mod moves;
 mod position;
 mod search;
+pub mod strength;
 mod types;
 mod usi;
 mod zobrist;
@@ -18,6 +19,7 @@ mod wasm;
 
 pub use position::Position;
 pub use search::{MATE_SCORE, SearchResult};
+pub use strength::MatchConfig;
 pub use types::{Color, Error, HAND_KINDS, Move, Piece, PieceKind, STARTPOS_SFEN, Square};
 pub use usi::UsiEngine;
 
