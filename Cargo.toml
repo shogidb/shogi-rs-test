@@ -18,8 +18,35 @@ name = "bench"
 path = "src/bin/bench.rs"
 
 [[test]]
-name = "formal"
-path = "test/formal.rs"
+name = "sfen"
+path = "test/sfen.rs"
+
+[[test]]
+name = "usi"
+path = "test/usi.rs"
+
+[[test]]
+name = "perft"
+path = "test/perft.rs"
+
+[[test]]
+name = "moves"
+path = "test/moves.rs"
+
+[[test]]
+name = "evaluation"
+path = "test/evaluation.rs"
+
+[[test]]
+name = "search"
+path = "test/search.rs"
+
+[[test]]
+name = "usi_engine"
+path = "test/usi_engine.rs"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.132"
 
 [profile.release]
 opt-level = 3

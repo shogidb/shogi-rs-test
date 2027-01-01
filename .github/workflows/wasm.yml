@@ -1,0 +1,56 @@
+name: Build WASM USI package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/wasm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      # SHA-256 object format: actions/checkout cannot fetch it,
+      # so clone explicitly with git.
+      - name: Check out (SHA-256 repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          git checkout FETCH_HEAD
+      - name: Install wasm-bindgen-cli 0.2.132
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          base="wasm-bindgen-0.2.132-x86_64-unknown-linux-musl"
+          url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.132/${base}.tar.gz"
+          curl -sSL -o /tmp/wasm-bindgen.tar.gz "$url"
+          curl -sSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.132/${base}.tar.gz.sha256sum" \
+            | awk '{print $1 "  /tmp/wasm-bindgen.tar.gz"}' | sha256sum -c -
+          tar -xzf /tmp/wasm-bindgen.tar.gz -C /tmp
+          install -m 755 "/tmp/${base}/wasm-bindgen" "$HOME/.local/bin/wasm-bindgen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Gate
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo build --release
+          cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+      - name: Build WASM package
+        run: ./scripts/build-wasm.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shogigod-wasm
+          path: out/wasm

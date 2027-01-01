@@ -30,6 +30,10 @@
   and mate positions), JSON lines output, checkpoint append and
   resume. Suite provenance and recorded node counts are in
   `docs/benchmarks.md`.
+- Browser USI package: `wasm32-unknown-unknown` build with
+  `wasm-bindgen --target web`. `WasmEngine::command` takes one USI
+  command line and returns response lines joined by `\n`; the wall
+  clock uses `performance.now()` on wasm32.
 
 ## Usage
 
@@ -37,6 +41,7 @@
 cargo run --release            # USI engine on stdin/stdout
 cargo run --release --bin bench
 cargo run --release --bin bench -- --checkpoint bench.checkpoint.jsonl
+./scripts/build-wasm.sh     # wasm-bindgen CLI 0.2.132 -> out/wasm/
 ```
 
 ## Gate
@@ -46,9 +51,10 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release
+cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 ```
 
-Formal tests live in `test/formal.rs`. Expectations come from the rules
+Formal tests live in `test/*.rs`. Expectations come from the rules
 of shogi and SFEN/USI notation, including initial-position perft counts
 30 / 900 / 25470 at depths 1-3.
 
